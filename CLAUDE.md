@@ -64,7 +64,8 @@ translator, reports) stand it in with `page.route`, and need
 ## Search engines and shared links
 
 `index.html`'s head has the title, description, canonical address, link-card
-tags (`share.png`, 1200 × 630) and schema.org data; a blank unnamed document
+tags (`share.png`, 1200 × 630) and schema.org data (the site's name, also
+written "Note Shack", and the app); a blank unnamed document
 keeps that title in the tab. `about.html` is a plain page saying what the app
 does, for people and search engines (update it, and `sitemap.xml`'s dates,
 when features change). `robots.txt` points to the sitemap; Cloudflare adds

@@ -24,7 +24,10 @@ test('the page tells search engines and shared links what it is', async ({ app: 
   expect(head.description.length).toBeLessThanOrEqual(160);
   expect(head.image).toBe('https://noteshack.org/share.png');
   expect(head.card).toBe('summary_large_image');
-  expect(head.ld).toMatchObject({ '@type': 'WebApplication', url: 'https://noteshack.org/', offers: { price: '0' } });
+  // the site's name, also written "Note Shack" (what Google shows and matches)
+  const [site, app] = head.ld['@graph'];
+  expect(site).toEqual({ '@type': 'WebSite', name: 'Noteshack', alternateName: ['Note Shack'], url: 'https://noteshack.org/' });
+  expect(app).toMatchObject({ '@type': 'WebApplication', url: 'https://noteshack.org/', offers: { price: '0' } });
   // the card's picture is a 1200 × 630 PNG
   const png = fs.readFileSync('share.png');
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
