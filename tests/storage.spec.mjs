@@ -88,3 +88,30 @@ test('Storage shows the downloaded models and fonts, and removes them, keeping d
   await p.click('.menu.open [data-action="about"]');
   await expect(p.locator('dialog[open] h2')).toHaveText('About Noteshack');
 });
+
+test('a reminder to back up, once work not backed up is three days old', async ({ app: p }) => {
+  const note = p.locator('.backup-note');
+  // typing today: noted, but no reminder yet
+  await p.locator('#editor').click();
+  await p.keyboard.type('Notes for the trip.');
+  await expect.poll(() => p.evaluate(() => Number(localStorage.getItem('np.backup.since')))).toBeGreaterThan(Date.now() - 60000);
+  await p.reload(); await p.waitForSelector('body.ready');
+  await expect(note).toHaveCount(0);
+  // five days on: offered
+  await p.evaluate(() => localStorage.setItem('np.backup.since', String(Date.now() - 5 * 86400000)));
+  await p.reload(); await p.waitForSelector('body.ready');
+  await expect(note).toContainText('Your documents are kept only in this browser.');
+  // Later: not again for a week
+  await note.getByRole('button', { name: 'Later' }).click();
+  await expect(note).toHaveCount(0);
+  await p.reload(); await p.waitForSelector('body.ready');
+  await p.waitForTimeout(500);
+  await expect(note).toHaveCount(0);
+  await p.evaluate(() => localStorage.setItem('np.backup.later', String(Date.now() - 8 * 86400000)));
+  await p.reload(); await p.waitForSelector('body.ready');
+  // Back up: the file, and the reminder goes until there is new work
+  const [dl] = await Promise.all([p.waitForEvent('download'), note.getByRole('button', { name: 'Back up' }).click()]);
+  expect(dl.suggestedFilename()).toMatch(/^noteshack-backup-/);
+  await expect(note).toHaveCount(0);
+  expect(await p.evaluate(() => localStorage.getItem('np.backup.since'))).toBeNull();
+});

@@ -23,7 +23,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.03-65';
+  const APP_VERSION = '2026.12.03-66';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -622,6 +622,7 @@
     }
     doc.updated = Date.now();
     dirty = false;
+    if (!getNum(BACKUP_SINCE)) setNum(BACKUP_SINCE, doc.updated);
     detectLang(doc);
     saving = (async () => {
       try {
@@ -2379,6 +2380,30 @@
     });
   }
 
+  // Documents live only in this browser. Once work not yet backed up is
+  // three days old, a note offers a backup; after Later, a week before it
+  // asks again. (Only the times are kept, in this browser.)
+  const BACKUP_SINCE = 'np.backup.since'; // when the first change since the last backup was saved
+  const BACKUP_LATER = 'np.backup.later'; // when Later was last pressed
+  const DAY_MS = 86400000;
+  function getNum(k) { try { return Number(localStorage.getItem(k)) || 0; } catch (e) { return 0; } }
+  function setNum(k, v) { try { if (v) localStorage.setItem(k, String(v)); else localStorage.removeItem(k); } catch (e) { /* this time only */ } }
+  function noteStack() {
+    let box = document.querySelector('.notes');
+    if (!box) { box = el('div', { class: 'notes' }); document.body.append(box); }
+    return box;
+  }
+  function backupReminder() {
+    const since = getNum(BACKUP_SINCE), now = Date.now();
+    if (!since || now - since < 3 * DAY_MS || now - getNum(BACKUP_LATER) < 7 * DAY_MS || document.querySelector('.backup-note')) return;
+    const later = () => { setNum(BACKUP_LATER, Date.now()); note.remove(); };
+    const note = el('div', { class: 'update-note backup-note', role: 'status' },
+      el('span', {}, _('Your documents are kept only in this browser. Back them up to a file?')),
+      el('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: () => backupAll() }, _('Back up')),
+      el('button', { class: 'link-btn note-later', type: 'button', onclick: later }, _('Later')));
+    noteStack().append(note);
+  }
+
   // Tools → Report a problem: sent through Noteshack's service
   // (worker/index.js), which files it on Noteshack's GitHub, where it is
   // public. Only what is written here, the version, the browser and the
@@ -2521,7 +2546,7 @@
       el('span', {}, _('A new version of Noteshack is ready.')),
       el('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: reloadForUpdate }, _('Reload')),
       el('button', { class: 'icon-btn sm', type: 'button', 'data-icon': 'close', 'aria-label': _('Close'), onclick: () => note.remove() }));
-    document.body.append(note);
+    noteStack().append(note);
     NpIcons.inject(note);
   }
 
@@ -3412,6 +3437,9 @@
     const stamp = new Date().toISOString().slice(0, 10);
     download(new Blob([JSON.stringify(data)], { type: 'application/json' }), 'noteshack-backup-' + stamp + '.json');
     toast(_n(all.length, 'Backup downloaded ({n} document)', 'Backup downloaded ({n} documents)'));
+    setNum(BACKUP_SINCE, 0);
+    const note = document.querySelector('.backup-note');
+    if (note) note.remove();
   }
 
   function bufToB64(buf) {
@@ -3777,7 +3805,8 @@
     else await createDoc('', '', { keepFocus: true });
     renderDocList();
     document.body.classList.add('ready');
-    welcomeDialog().then(safariNote);
+    welcomeDialog().then(safariNote).then(backupReminder);
+    setInterval(backupReminder, 3600000);
 
     // Save before the tab goes away or into the background.
     document.addEventListener('visibilitychange', () => { if (document.hidden && dirty) saveNow(); });

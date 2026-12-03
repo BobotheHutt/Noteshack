@@ -110,6 +110,16 @@ it, and so does Noteshack).
   on ten pairs before the switch: better in each, tags kept, 1–2 s a group,
   about $0.001 per 1,000 words.
 
+## Keeping documents safe
+
+Documents live only in the browser (IndexedDB). Safari users get a one-time
+note on adding Noteshack to the Dock or Home Screen (Safari may clear a
+site's data after 7 days without a visit). Everyone gets a note at the
+bottom once work not yet backed up is three days old (`np.backup.since`,
+set at the first save after a backup, cleared by a backup), offering File →
+Back up all documents; Later waits a week (`np.backup.later`). Notes at the
+bottom stack in `.notes` (the new-version note goes there too).
+
 ## Rules of this codebase
 
 - **Every phrase the app shows is in `locales/{es,fr,de,pt,it}.js`**, keyed by

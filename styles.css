@@ -1077,12 +1077,22 @@ input[type="range"] { accent-color: var(--accent); }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* a new release, for a tab left open (js/app.js checkForUpdate) */
-.update-note {
+/* notes at the bottom (a new version, a backup), one above another */
+.notes {
   position: fixed;
   left: 50%;
   bottom: 44px;
   transform: translateX(-50%);
   z-index: 89;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+}
+.notes:empty { display: none; }
+.update-note {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1094,7 +1104,8 @@ input[type="range"] { accent-color: var(--accent); }
   font-size: 13.5px;
   box-shadow: var(--shadow-pop);
 }
-.update-note .icon-btn { color: inherit; }
+.update-note .icon-btn, .update-note .note-later { color: inherit; font-size: 13px; }
+.update-note .btn, .update-note .link-btn { white-space: nowrap; flex: none; }
 
 /* ============================================================ focus mode */
 

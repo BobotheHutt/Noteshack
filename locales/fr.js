@@ -9,6 +9,8 @@ NpI18n.add({
   "Search documents": "Rechercher des documents",
   "Saved in this browser": "Enregistré dans ce navigateur",
   "Back up": "Sauvegarder",
+  "Your documents are kept only in this browser. Back them up to a file?": "Vos documents ne sont conservés que dans ce navigateur. Les sauvegarder dans un fichier ?",
+  "Later": "Plus tard",
   "Show or hide documents": "Afficher ou masquer les documents",
   "Document title": "Titre du document",
   "Untitled document": "Document sans titre",
