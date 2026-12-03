@@ -23,7 +23,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.03-64';
+  const APP_VERSION = '2026.12.03-65';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -315,10 +315,11 @@
     const theirs = el('input', { type: 'radio', name: 'tr-engine', value: 'browser' });
     const web = el('input', { type: 'radio', name: 'tr-engine', value: 'online' });
     const oursNote = el('span', { class: 'engine-note' });
+    const oursKind = el('span', { class: 'engine-note' });
     const engines = el('div', { class: 'engines', role: 'radiogroup', 'aria-label': _('Translator') },
-      el('label', { class: 'engine' }, ours, el('span', {}, el('strong', {}, _('Noteshack’s translator')), el('span', { class: 'engine-note' }, _('Firefox’s translation engine. Keeps bold, links and other formatting.')), oursNote)),
+      el('label', { class: 'engine' }, ours, el('span', {}, el('strong', {}, _('Noteshack’s translator')), oursKind, oursNote)),
       el('label', { class: 'engine' }, theirs, el('span', {}, el('strong', {}, _('This browser’s translator')), el('span', { class: 'engine-note' }, _('Formatting inside a paragraph (bold, links) is not kept.')))),
-      el('label', { class: 'engine' }, web, el('span', {}, el('strong', {}, _('Online')), el('span', { class: 'engine-note' }, _('More languages. The text is sent to Noteshack’s translation service on Cloudflare (Workers AI), translated there and sent back; it is not kept. Not for anything confidential. Formatting inside a paragraph is not kept.')))));
+      el('label', { class: 'engine' }, web, el('span', {}, el('strong', {}, _('Online')), el('span', { class: 'engine-note' }, _('More languages. The text is sent to Noteshack’s translation service on Cloudflare (Workers AI), translated there and sent back; it is not kept. Not for anything confidential.')))));
     // a PDF: translated where its text stands, or its words as a document
     const isPdf = src.type === 'pdf';
     const asLayout = el('input', { type: 'radio', name: 'tr-kind', value: 'layout', checked: true });
@@ -358,6 +359,8 @@
       if (web.checked && !w) web.checked = false;
       if (!web.checked && (!ours.checked && !theirs.checked || ours.checked && !o || theirs.checked && !b)) { ours.checked = o; theirs.checked = !o && b; }
       engines.hidden = !to;
+      oursKind.textContent = !to || NpTranslate.keepsFormatting(from, to) ? _('Firefox’s translation engine. Keeps bold, links and other formatting.')
+        : _('Firefox’s translation engine. Into this language, formatting inside a paragraph (bold, links) is not kept.');
       oursNote.textContent = '';
       if (o) {
         const n = await NpTranslate.toDownload(from, to);

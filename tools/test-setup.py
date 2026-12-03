@@ -48,8 +48,8 @@ def fontsource():
 def remote():
     keys = []
     translate = open(os.path.join(ROOT, 'js', 'translate.js')).read()
-    for pair, files in re.findall(r"^\s+(\w{4}): \{(.*?)\},?$", translate, re.M):
-        keys += [f'translate/v1/{pair[:2]}-{pair[2:]}/{f}' for f in re.findall(r"\['([^']+)', \d+", files)]
+    for pair, files in re.findall(r"^\s+'([\w-]+)': \{(.*?)\},?$", translate, re.M):
+        keys += [f'translate/v1/{pair}/{f}' for f in re.findall(r"\['([^']+)', \d+", files)]
     shaping = open(os.path.join(ROOT, 'js', 'shaping.js')).read()
     for fam, body in re.findall(r"(Noto\w+): \{([^}]*)\}", shaping):
         keys += [f'fonts/v1/{fam}/{f}' for f in re.findall(r"\['([^']+)', \d+", body)]

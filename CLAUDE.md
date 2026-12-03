@@ -10,7 +10,7 @@ privacy promises, the file list and the credits; read the part you need.
 |---|---|
 | The site | GitHub Pages from `main` (repo BobotheHutt/Noteshack), behind Cloudflare. **A push to `main` is live.** |
 | Translation models, Noto fonts | Cloudflare R2 bucket `noteshack-files`, served at `files.noteshack.org`. Uploaded by `tools/translation-models.py`, `tools/noto-fonts.py`. |
-| Online translator, problem reports | Cloudflare Worker `noteshack-api` at `api.noteshack.org` (`worker/index.js`). Deployed by `.github/workflows/worker.yml` on a push to `main` that touches `worker/`, then checked live. Translating stops for the day (until midnight UTC) at **$1** of Workers AI, counted in the Durable Object `Budget`: the account is on Workers Paid, so past the free allowance it is billed, not stopped. |
+| Online translator, problem reports | Cloudflare Worker `noteshack-api` at `api.noteshack.org` (`worker/index.js`). Deployed by `.github/workflows/worker.yml` on a push to `main` that touches `worker/`, then checked live. Translates with Google's Gemma 4 (`@cf/google/gemma-4-26b-a4b-it`, Apache 2.0), M2M-100 standing in as plain text when it fails. Translating stops for the day (until midnight UTC) at **$1** of Workers AI, counted in millionths of a dollar from the models' own token counts in the Durable Object `Budget`: the account is on Workers Paid, so past the free allowance it is billed, not stopped. |
 | Cloudflare account | `c047d9e1fea222a9db788c3e9a79cc37`, on **Workers Paid** (shared with another project). |
 | Analytics | Cloudflare Web Analytics, added to the page by Cloudflare; allowed in the CSP. |
 
@@ -89,6 +89,26 @@ file.docx` (with `node tests/server.mjs 8123` running) lists each paragraph's
 number and text position in both; LibreOffice and poppler are on this
 machine. Known: LibreOffice ignores a level's "never restart" (Word follows
 it, and so does Noteshack).
+
+## Translation (`js/translate.js`, `worker/index.js`)
+
+- **Noteshack's own** (Bergamot 0.4.9, vendored, with Mozilla's models): 48
+  languages, every one in `js/lang.js` that Mozilla releases (not Punjabi,
+  Swahili, Irish, Welsh). `tools/translation-models.py` takes the released
+  model from Mozilla's registry (base-memory before tiny before base),
+  uploads it and prints the `MODELS` table; Croatian and Serbian go into
+  English by one model (`hbs-en`). In December 2026 the first ten pairs were
+  still byte-for-byte Mozilla's current release. The engine keeps every
+  model it loads and ran out of memory after three large ones, so a new
+  pair starts it afresh. **Into Chinese, Japanese and Thai it loses inline
+  formatting** (empty tags; the dialog says so there): a newer engine
+  (Firefox's) might fix it.
+- **Online**: the app sends each paragraph with its formatting as numbered
+  tags (`<x1>…</x1>`, `<x2/>`); Gemma translates up to 12 paragraphs at a
+  time, in JSON mode with thinking off, and the app puts the elements back
+  (or the plain text, if the tags came back muddled). Compared with M2M-100
+  on ten pairs before the switch: better in each, tags kept, 1–2 s a group,
+  about $0.001 per 1,000 words.
 
 ## Rules of this codebase
 

@@ -1,14 +1,22 @@
 // Noteshack's online translator (worker/index.js), run here with a stand-in
 // for Workers AI: who it answers, what it takes, what it says back.
 import { test, expect } from '@playwright/test';
-import worker, { Budget, DAY_TOKENS, tokens } from '../worker/index.js';
+import worker, { Budget, DAY, tokens, groups, estimate } from '../worker/index.js';
 
 const ORIGIN = 'https://noteshack.org';
 const ask = (body, { origin = ORIGIN, method = 'POST', path = '/translate' } = {}, env) => worker.fetch(new Request('https://api.noteshack.org' + path, {
   method, headers: Object.assign({ 'content-type': 'application/json' }, origin ? { origin } : {}), body: method === 'POST' ? JSON.stringify(body) : undefined
 }), env);
 const ai = (fn) => ({ AI: { run: async (model, q) => fn(model, q) } });
-const good = ai((model, q) => ({ translated_text: q.target_lang + ':' + q.text }));
+// Gemma answers like OpenAI's chat API, with the JSON asked for; M2M-100
+// with the text
+const GEMMA = '@cf/google/gemma-4-26b-a4b-it';
+const chat = (fn) => (model, q) => {
+  if (model !== GEMMA) return { translated_text: q.target_lang + ':' + q.text };
+  const to = /into (\w+)\./.exec(q.messages[0].content)[1];
+  return { choices: [{ message: { content: fn(JSON.parse(q.messages[1].content), to) } }], usage: { prompt_tokens: 100, completion_tokens: 20 } };
+};
+const good = ai(chat((list, to) => JSON.stringify({ t: list.map((t) => to + ':' + t) })));
 
 test.skip(({ browserName }) => browserName !== 'chromium', 'no browser needed: once is enough');
 
@@ -16,7 +24,7 @@ test('translates for noteshack.org, and only for it', async () => {
   const r = await ask({ from: 'en', to: 'sv', texts: ['Hello there.', '123'] }, {}, good);
   expect(r.status).toBe(200);
   expect(r.headers.get('access-control-allow-origin')).toBe(ORIGIN);
-  expect(await r.json()).toEqual({ texts: ['sv:Hello there.', '123'] });
+  expect(await r.json()).toEqual({ texts: ['Swedish:Hello there.', '123'] });
   expect((await ask({ from: 'en', to: 'sv', texts: ['Hi'] }, { origin: 'https://example.com' }, good)).status).toBe(403);
   expect((await ask({ from: 'en', to: 'sv', texts: ['Hi'] }, { origin: null }, good)).status).toBe(403);
   const pre = await ask(null, { method: 'OPTIONS' }, good);
@@ -55,33 +63,54 @@ const budget = () => {
   return { kept, BUDGET: { idFromName: (n) => n, get: (id) => { expect(id).toBe('translate'); return stub; } } };
 };
 
+test('Gemma translates a few paragraphs at a time, tags kept; M2M-100 stands in, as plain text', async () => {
+  // groups of up to 12 texts and 3,000 characters; texts without words are left out
+  expect(groups(['a', '1', 'b'])).toEqual([[0, 2]]);
+  expect(groups(Array(13).fill('a')).map((g) => g.length)).toEqual([12, 1]);
+  expect(groups(['a'.repeat(1900), 'b'.repeat(1900)])).toEqual([[0], [1]]);
+  const asked = [];
+  const env = ai((model, q) => { asked.push(model); return chat((list, to) => JSON.stringify({ t: list.map((t) => to + ':' + t) }))(model, q); });
+  const r = await ask({ from: 'en', to: 'de', texts: ['Hello <x1>there</x1>.', 'See <x2/> &lt; you'] }, {}, env);
+  expect(await r.json()).toEqual({ texts: ['German:Hello <x1>there</x1>.', 'German:See <x2/> &lt; you'] });
+  expect(asked).toEqual([GEMMA]);
+  // the wrong number back, or no JSON: each text by M2M-100, without its tags
+  for (const answer of [() => '{"t": ["one"]}', () => 'Sorry, I cannot.', () => { throw new Error('model error'); }]) {
+    const env2 = ai(chat(answer));
+    const r2 = await ask({ from: 'en', to: 'de', texts: ['Hello <x1>there</x1>.', 'See <x2/> &lt; you'] }, {}, env2);
+    expect(await r2.json()).toEqual({ texts: ['de:Hello there.', 'de:See  &lt; you'] });
+  }
+  // a code fence round the JSON is fine
+  const fenced = ai(chat((list) => '```json\n' + JSON.stringify({ t: list.map((t) => 'x' + t) }) + '\n```'));
+  expect(await (await ask({ from: 'en', to: 'de', texts: ['Hi'] }, {}, fenced)).json()).toEqual({ texts: ['xHi'] });
+});
+
 test('stops translating for the day once a dollar is spent', async () => {
-  // $1 at $0.342 a million tokens
-  expect(DAY_TOKENS).toBe(2923976);
+  // counted in millionths of a dollar
+  expect(DAY).toBe(1e6);
   // a token for 3 bytes, plus 4: English is counted high, Chinese about right
   expect(tokens('Good morning, how are you?')).toBe(13);
   expect(tokens('早上好')).toBe(7);
+  // held first: the text and the instructions in at $0.10, twice the text out at $0.30
+  expect(estimate(['Hello there.', '123'])).toBe(Math.ceil((tokens('Hello there.') + 300) * 0.10 + 2 * tokens('Hello there.') * 0.30));
 
   const { kept, BUDGET } = budget();
   const env = Object.assign({ BUDGET }, good);
   const day = new Date().toISOString().slice(0, 10);
   const r = await ask({ from: 'en', to: 'sv', texts: ['Hello there.', '123'] }, {}, env);
   expect(r.status).toBe(200);
-  // the text in and as much again out (the number is not counted), then the
-  // longer translation's extra
-  const asked = tokens('Hello there.');
-  expect(kept.get('today')).toEqual({ day, used: 2 * asked + tokens('sv:Hello there.') - asked });
+  // then put right to what Gemma says it used: 100 tokens in, 20 out
+  expect(kept.get('spent')).toEqual({ day, used: 100 * 0.10 + 20 * 0.30 });
 
   // nearly spent: what would pass the budget is turned away, and not counted
-  kept.set('today', { day, used: DAY_TOKENS - 10 });
+  kept.set('spent', { day, used: DAY - 10 });
   const over = await ask({ from: 'en', to: 'sv', texts: ['Hello there.'] }, {}, env);
   expect(over.status).toBe(429);
   expect(await over.json()).toEqual({ error: 'limit' });
-  expect(kept.get('today').used).toBe(DAY_TOKENS - 10);
+  expect(kept.get('spent').used).toBe(DAY - 10);
   // a day later it starts again from nothing
-  kept.set('today', { day: '2000-01-01', used: DAY_TOKENS });
+  kept.set('spent', { day: '2000-01-01', used: DAY });
   expect((await ask({ from: 'en', to: 'sv', texts: ['Hello there.'] }, {}, env)).status).toBe(200);
-  expect(kept.get('today').day).toBe(day);
+  expect(kept.get('spent').day).toBe(day);
   // no budget answering: nothing is translated
   const down = Object.assign({ BUDGET: { idFromName: (n) => n, get: () => ({ fetch: async () => { throw new Error('down'); } }) } }, good);
   expect((await ask({ from: 'en', to: 'sv', texts: ['Hi'] }, {}, down)).status).toBe(502);

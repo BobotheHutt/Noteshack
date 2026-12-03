@@ -73,6 +73,35 @@ test('a document becomes a translated copy, formatting kept, checked paragraph b
   await expect(review).toBeHidden();
 });
 
+test('more languages: Croatian into Japanese, through English, then into Spanish', async ({ app: p }) => {
+  test.setTimeout(240000);
+  await openHtml(p, 'Pismo.html', '<p>Nova <b>knjižnica</b> otvara se u ponedjeljak.</p>');
+  await p.click('.menu-btn:has-text("Tools")');
+  await p.click('[data-action="translate"]');
+  const dlg = p.locator('dialog[open]');
+  await dlg.getByLabel('Translate from').selectOption('hr');
+  await dlg.getByRole('radio', { name: /^Japanese/ }).check();
+  // Noteshack's own, which says formatting does not come through into Japanese
+  await expect(dlg.locator('input[name="tr-engine"][value="ours"]')).toBeChecked();
+  await expect(dlg).toContainText('Into this language, formatting inside a paragraph (bold, links) is not kept.');
+  await dlg.getByRole('radio', { name: /^Spanish/ }).check();
+  await expect(dlg).toContainText('Keeps bold, links and other formatting.');
+  await dlg.getByRole('radio', { name: /^Japanese/ }).check();
+  await dlg.getByRole('button', { name: 'Translate' }).click();
+  await expect(p.locator('#doc-title')).toHaveValue(/\(Japanese\)$/, { timeout: 180000 });
+  await expect(p.locator('#editor p')).toContainText('図書館');
+  // another pair afterwards: the engine starts afresh with its models
+  await p.locator('.doc-item', { hasText: 'Pismo' }).filter({ hasNotText: 'Japanese' }).first().click();
+  await expect(p.locator('#editor p')).toContainText('knjižnica');
+  await p.click('.menu-btn:has-text("Tools")');
+  await p.click('[data-action="translate"]');
+  await dlg.getByLabel('Translate from').selectOption('hr');
+  await dlg.getByRole('radio', { name: /^Spanish/ }).check();
+  await dlg.getByRole('button', { name: 'Translate' }).click();
+  await expect(p.locator('#doc-title')).toHaveValue(/\(Spanish\)$/, { timeout: 180000 });
+  await expect(p.locator('#editor b')).toHaveText(/biblioteca/i);
+});
+
 test('a model is downloaded once and kept', async ({ app: p }) => {
   test.setTimeout(240000);
   let fetched = 0;
@@ -102,20 +131,20 @@ test('the browser’s own translator, where there is one, for more languages', a
   // a stand-in for Chrome's built-in translator
   await p.addInitScript(() => {
     window.Translator = {
-      availability: async ({ sourceLanguage, targetLanguage }) => (sourceLanguage === 'en' && targetLanguage === 'ja' ? 'available' : 'unavailable'),
+      availability: async ({ sourceLanguage, targetLanguage }) => (sourceLanguage === 'en' && targetLanguage === 'cy' ? 'available' : 'unavailable'),
       create: async () => ({ translate: async (t) => '【' + t + '】', destroy() {} })
     };
   });
   await p.reload(); await p.waitForSelector('body.ready');
   await openHtml(p, 'Plain.html', '<p>Good morning to <b>everyone</b> here.</p><p>See you at Noteshack tomorrow.</p>');
-  await translate(p, 'Japanese', { keep: 'Noteshack' });
-  await expect(p.locator('#doc-title')).toHaveValue(/\(Japanese\)$/, { timeout: 30000 });
+  await translate(p, 'Welsh', { keep: 'Noteshack' });
+  await expect(p.locator('#doc-title')).toHaveValue(/\(Welsh\)$/, { timeout: 30000 });
   const ed = p.locator('#editor');
   // plain text: the bold inside the paragraph is not kept; the kept name is
   // left out of what the translator sees
   await expect(ed.locator('p').first()).toHaveText('【Good morning to everyone here.】');
   await expect(ed.locator('p').nth(1)).toHaveText('【See you at】 Noteshack 【tomorrow.】');
-  await expect(p.locator('#sb-lang')).toHaveText('Japanese');
+  await expect(p.locator('#sb-lang')).toHaveText('Welsh');
 });
 
 // a downloaded PDF, opened again: what it reads as
@@ -212,8 +241,8 @@ test('online, for more languages, only when chosen', async ({ app: p }) => {
   await p.click('.menu-btn:has-text("Tools")');
   await p.click('[data-action="translate"]');
   const dlg = p.locator('dialog[open]');
-  // Swedish: only the online translator has it, and it is not chosen for you
-  await dlg.getByRole('radio', { name: /^Swedish/ }).check();
+  // Welsh: only the online translator has it, and it is not chosen for you
+  await dlg.getByRole('radio', { name: /^Welsh/ }).check();
   await expect(dlg.locator('input[name="tr-engine"][value="online"]')).not.toBeChecked();
   await expect(dlg).toContainText('not kept');
   await dlg.getByLabel('Leave these as they are').fill('Noteshack');
@@ -222,17 +251,43 @@ test('online, for more languages, only when chosen', async ({ app: p }) => {
   expect(sent).toEqual([]);
   await p.click('.menu-btn:has-text("Tools")');
   await p.click('[data-action="translate"]');
-  await dlg.getByRole('radio', { name: /^Swedish/ }).check();
+  await dlg.getByRole('radio', { name: /^Welsh/ }).check();
   await dlg.locator('input[name="tr-engine"][value="online"]').check();
   await dlg.getByLabel('Leave these as they are').fill('Noteshack');
   await dlg.getByRole('button', { name: 'Translate' }).click();
-  await expect(p.locator('#doc-title')).toHaveValue(/\(Swedish\)$/, { timeout: 30000 });
+  await expect(p.locator('#doc-title')).toHaveValue(/\(Welsh\)$/, { timeout: 30000 });
   const ed = p.locator('#editor');
   await expect(ed.locator('p').first()).toHaveText('SV Good morning to everyone.');
+  await expect(ed.locator('p').first().locator('b')).toHaveText('everyone');
   await expect(ed.locator('p').nth(1)).toHaveText('SV See you at Noteshack.');
-  // the pieces went together, in one request, without the kept name
+  // the paragraphs went together, in one request, the formatting and the
+  // kept name as numbered tags
   expect(sent.length).toBe(1);
-  expect(sent[0]).toEqual({ from: 'en', to: 'sv', texts: ['Good morning to everyone.', 'See you at'] });
+  expect(sent[0]).toEqual({ from: 'en', to: 'cy', texts: ['Good morning to <x1>everyone</x1>.', 'See you at <x1/>.'] });
+});
+
+test('online: formatting the service muddled comes back as plain text, nothing lost', async ({ app: p }) => {
+  await p.route('https://api.noteshack.org/translate', async (route) => {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    // the tags dropped, and a stray one closed out of turn
+    const texts = route.request().postDataJSON().texts.map((t) => 'SV ' + t.replace(/<\/?x\d+\/?>/g, '') + '</x9> a &lt; b');
+    return route.fulfill({ status: 200, headers: Object.assign({ 'content-type': 'application/json' }, cors), body: JSON.stringify({ texts }) });
+  });
+  await openHtml(p, 'Note.html', '<p>Hello <i>world</i>, from <a href="https://noteshack.org">Noteshack</a>.</p>');
+  await p.click('.menu-btn:has-text("Tools")');
+  await p.click('[data-action="translate"]');
+  const dlg = p.locator('dialog[open]');
+  await dlg.getByRole('radio', { name: /^Welsh/ }).check();
+  await dlg.locator('input[name="tr-engine"][value="online"]').check();
+  await dlg.getByLabel('Leave these as they are').fill('Noteshack');
+  await dlg.getByRole('button', { name: 'Translate' }).click();
+  await expect(p.locator('#doc-title')).toHaveValue(/\(Welsh\)$/, { timeout: 30000 });
+  const para = p.locator('#editor p').first();
+  // the kept name is put back (at the end, as the service lost its place)
+  await expect(para).toContainText('SV Hello world, from . a < b');
+  await expect(para).toContainText('Noteshack');
+  await expect(para.locator('i')).toHaveCount(0);
 });
 
 test('the online translator waits while it is busy, and carries on', async ({ app: p, errors }) => {
@@ -249,7 +304,7 @@ test('the online translator waits while it is busy, and carries on', async ({ ap
   await p.click('.menu-btn:has-text("Tools")');
   await p.click('[data-action="translate"]');
   const dlg = p.locator('dialog[open]');
-  await dlg.getByRole('radio', { name: /^Swedish/ }).check();
+  await dlg.getByRole('radio', { name: /^Welsh/ }).check();
   await dlg.locator('input[name="tr-engine"][value="online"]').check();
   await dlg.getByRole('button', { name: 'Translate' }).click();
   await expect(p.locator('#editor p').first()).toHaveText('SV Good morning to everyone.', { timeout: 30000 });
@@ -264,7 +319,7 @@ test('the online translator says when it has reached its limit', async ({ app: p
   await p.click('.menu-btn:has-text("Tools")');
   await p.click('[data-action="translate"]');
   const dlg = p.locator('dialog[open]');
-  await dlg.getByRole('radio', { name: /^Swedish/ }).check();
+  await dlg.getByRole('radio', { name: /^Welsh/ }).check();
   await dlg.locator('input[name="tr-engine"][value="online"]').check();
   await dlg.getByRole('button', { name: 'Translate' }).click();
   await expect(p.locator('#toast')).toContainText('reached today’s limit');

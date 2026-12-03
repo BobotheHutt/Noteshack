@@ -5,7 +5,11 @@
 
    POST /translate  { from, to, texts: [string] }  →  { texts: [string] }
      Used only when someone picks "Online" in Tools → Translate. The text is
-     translated by Workers AI (Meta's M2M-100, MIT License) and sent back.
+     translated by Workers AI and sent back: by Google's Gemma 4 (Apache
+     2.0), a few paragraphs at a time so each is translated with those around
+     it, keeping the numbered tags (<x1>…</x1>, <x2/>) that stand for the
+     formatting (js/translate.js); where that fails, by Meta's M2M-100 (MIT
+     License), as plain text.
    POST /report  { what, steps, version, browser, lang, website }  →  { url }
      Tools → Report a problem: filed as an issue on Noteshack's GitHub
      (public), with the GitHub key (GITHUB_TOKEN) kept here. `website` is a
@@ -20,7 +24,8 @@
    Deployed by tools/worker.py, with the AI binding (AI), rate limits
    (LIMIT; REPORTS, stricter), the budget (BUDGET) and the GitHub key. */
 
-const MODEL = '@cf/meta/m2m100-1.2b';
+const MODEL = '@cf/google/gemma-4-26b-a4b-it';
+const FALLBACK = '@cf/meta/m2m100-1.2b';
 const ORIGINS = ['https://noteshack.org', 'https://www.noteshack.org'];
 // the languages the model translates, as the app names them; Basque and
 // Chinese written the traditional way are not among them
@@ -33,39 +38,124 @@ const MAX_TOTAL = 12000;
 const REPO = 'BobotheHutt/Noteshack';
 
 // The daily cap. The account is on Workers Paid, so Workers AI past its free
-// daily allowance is billed, not stopped. M2M-100 costs $0.342 a million
-// tokens, in and out alike; the cap counts from $0 (the free allowance is
-// shared with another project), so $1 is about 2.9 million tokens a day.
+// daily allowance is billed, not stopped. The cap counts from $0 (the free
+// allowance is shared with another project), in millionths of a dollar.
+// Prices are dollars a million tokens: Gemma 4 $0.10 in and $0.30 out,
+// M2M-100 $0.342 either way.
 const BUDGET_USD = 1;
-const PRICE = 0.342 / 1e6;
-export const DAY_TOKENS = Math.floor(BUDGET_USD / PRICE);
-// The model does not say how many tokens it used, so they are estimated on
-// the high side: a token for every 3 bytes of UTF-8 (about 4 letters of a
-// European language make one; a Chinese or Hindi letter is 3 bytes, about a
-// token), and 4 more for each text's start, end and language.
+export const DAY = BUDGET_USD * 1e6;
+const PRICE = { in: 0.10, out: 0.30, fallback: 0.342 };
+// Tokens, before a model says how many it used, are estimated on the high
+// side: one for every 3 bytes of UTF-8 (about 4 letters of a European
+// language make one; a Chinese or Hindi letter is 3 bytes, about a token),
+// and 4 more for each text's start and end.
 export const tokens = (text) => Math.ceil(new TextEncoder().encode(text).length / 3) + 4;
+const PROMPT_TOKENS = 300; // the instructions sent with each group
 
-/* Today's spending, as tokens: one for the whole service (BUDGET, named
-   'translate'). POST { tokens, force } adds them and answers { ok: true },
-   or, unless forced, { ok: false } when they would pass the day's budget and
-   adds nothing. A Durable Object takes one request at a time, so the count
+/* Today's spending, in millionths of a dollar: one for the whole service
+   (BUDGET, named 'translate'). POST { spent, force } adds it and answers
+   { ok: true }, or, unless forced, { ok: false } when it would pass the
+   day's budget and adds nothing. A Durable Object takes one request at a time, so the count
    is exact. */
 export class Budget {
   constructor(ctx) { this.storage = ctx.storage; }
   async fetch(req) {
-    const { tokens: n, force } = await req.json();
+    const { spent: n, force } = await req.json();
     const day = new Date().toISOString().slice(0, 10);
-    const today = await this.storage.get('today');
+    const today = await this.storage.get('spent');
     const used = today && today.day === day ? today.used : 0;
-    if (!force && used + n > DAY_TOKENS) return Response.json({ ok: false });
-    await this.storage.put('today', { day, used: used + n });
+    if (!force && used + n > DAY) return Response.json({ ok: false });
+    await this.storage.put('spent', { day, used: used + n });
     return Response.json({ ok: true });
   }
 }
 
+/* ----- translating ----- */
+
+const hasWords = (t) => /\p{L}/u.test(t);
+const TAG = /<\/?x\d+\/?>/g;
+const names = new Intl.DisplayNames(['en'], { type: 'language' });
+const nameOf = (code) => { try { return names.of(code) || code; } catch (e) { return code; } };
+
+// The texts in groups of up to 12 and 3,000 characters, translated at once.
+export function groups(texts) {
+  const out = [];
+  let cur = [], size = 0;
+  texts.forEach((t, i) => {
+    if (!hasWords(t)) return;
+    if (cur.length && (cur.length >= 12 || size + t.length > 3000)) { out.push(cur); cur = []; size = 0; }
+    cur.push(i);
+    size += t.length;
+  });
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+// what translating them may cost, at most (output up to twice the input)
+export const estimate = (texts) => {
+  const n = texts.filter(hasWords).reduce((a, t) => a + tokens(t), 0);
+  return n ? Math.ceil((n + PROMPT_TOKENS * groups(texts).length) * PRICE.in + 2 * n * PRICE.out) : 0;
+};
+
+export const instructions = (from, to) => `You translate from ${nameOf(from)} into ${nameOf(to)}. You are given a JSON array of texts, \
+paragraphs of one document in order. Answer with a JSON object {"t": [...]} holding exactly one translation for each text, in the same order. \
+Translate naturally, as a native writer would, keeping the meaning, tone, names and numbers, and using the paragraphs around each for context. \
+Each text may hold tags like <x1>, </x1> and <x2/>: keep every one exactly as written, each once, around the words they mark in the translation \
+(they stand for formatting, links and pictures). Keep &lt; &gt; and &amp; as they are. Add nothing else: no notes, no explanations.`;
+
+// One group by Gemma: its translations, or null if it did not give one for
+// each text.
+async function byModel(ai, from, to, list) {
+  const r = await ai.run(MODEL, {
+    messages: [{ role: 'system', content: instructions(from, to) }, { role: 'user', content: JSON.stringify(list) }],
+    response_format: { type: 'json_schema', json_schema: { name: 'translations', strict: true,
+      schema: { type: 'object', properties: { t: { type: 'array', items: { type: 'string' } } }, required: ['t'], additionalProperties: false } } },
+    chat_template_kwargs: { enable_thinking: false },
+    temperature: 0.2,
+    max_completion_tokens: Math.min(16000, 300 + 3 * list.reduce((a, t) => a + tokens(t), 0))
+  });
+  const u = (r && r.usage) || {};
+  const cost = (u.prompt_tokens || 0) * PRICE.in + (u.completion_tokens || 0) * PRICE.out;
+  let t = null;
+  try {
+    const c = r.choices[0].message.content;
+    t = (typeof c === 'string' ? JSON.parse(c.replace(/^\s*```(?:json)?|```\s*$/g, '')) : c).t;
+  } catch (e) { /* none */ }
+  const ok = Array.isArray(t) && t.length === list.length && t.every((x, i) => typeof x === 'string' && (x.trim() || !list[i].trim()));
+  return { out: ok ? t : null, cost };
+}
+
+// One text by M2M-100, as plain text.
+async function byFallback(ai, from, to, text) {
+  const plain = text.replace(TAG, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  if (!hasWords(plain)) return { out: plain, cost: 0 };
+  const r = await ai.run(FALLBACK, { text: plain, source_lang: from, target_lang: to });
+  const out = String((r && r.translated_text) || '');
+  return { out: out.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), cost: (tokens(plain) + tokens(out)) * PRICE.fallback };
+}
+
+// → { out: [string], cost (millionths of a dollar), by: ['model' | 'fallback' | 'none'] }
+export async function translate(ai, from, to, texts) {
+  const out = texts.slice();
+  const by = texts.map(() => 'none');
+  let cost = 0;
+  await Promise.all(groups(texts).map(async (g) => {
+    let r = null;
+    try { r = await byModel(ai, from, to, g.map((i) => texts[i])); cost += r.cost; } catch (e) { r = null; }
+    if (r && r.out) { g.forEach((i, k) => { out[i] = r.out[k]; by[i] = 'model'; }); return; }
+    await Promise.all(g.map(async (i) => {
+      const f = await byFallback(ai, from, to, texts[i]);
+      out[i] = f.out;
+      by[i] = 'fallback';
+      cost += f.cost;
+    }));
+  }));
+  return { out, cost: Math.ceil(cost), by };
+}
+
 const spend = async (env, n, force = false) => {
   if (!env.BUDGET) return true;
-  const r = await env.BUDGET.get(env.BUDGET.idFromName('translate')).fetch('https://budget/', { method: 'POST', body: JSON.stringify({ tokens: n, force }) });
+  const r = await env.BUDGET.get(env.BUDGET.idFromName('translate')).fetch('https://budget/', { method: 'POST', body: JSON.stringify({ spent: n, force }) });
   return (await r.json()).ok;
 };
 
@@ -132,22 +222,16 @@ export default {
       return answer({ error: 'bad' }, 400, origin);
     }
 
-    // the text in, and as much again coming out, is held against the day's
-    // budget first; what a longer translation used past that is added after
-    const words = texts.filter((t) => /\p{L}/u.test(t));
-    const asked = words.reduce((n, t) => n + tokens(t), 0);
+    // what it may cost is held against the day's budget first; the cost
+    // as the models count it is put right after
+    const held = estimate(texts);
     try {
-      if (asked && !(await spend(env, 2 * asked))) return answer({ error: 'limit' }, 429, origin);
+      if (held && !(await spend(env, held))) return answer({ error: 'limit' }, 429, origin);
     } catch (e) { return answer({ error: 'failed' }, 502, origin); }
 
     try {
-      const out = await Promise.all(texts.map(async (text) => {
-        if (!/\p{L}/u.test(text)) return text;
-        const r = await env.AI.run(MODEL, { text, source_lang: from, target_lang: to });
-        return String((r && r.translated_text) || '');
-      }));
-      const more = out.filter((t, i) => /\p{L}/u.test(texts[i])).reduce((n, t) => n + tokens(t), 0) - asked;
-      if (more > 0) await spend(env, more, true).catch(() => {});
+      const { out, cost } = await translate(env.AI, from, to, texts);
+      if (cost !== held) await spend(env, cost - held, true).catch(() => {});
       return answer({ texts: out }, 200, origin);
     } catch (e) {
       // Workers AI turning it away for its own limits
