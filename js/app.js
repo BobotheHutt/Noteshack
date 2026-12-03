@@ -23,7 +23,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.11.14-62';
+  const APP_VERSION = '2026.12.03-63';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -823,11 +823,14 @@
     toast(_('Document deleted'));
   }
 
+  // the tab's title: the document's name, or for a blank page with none, the
+  // page's own title (what search engines and shared links show)
+  const PAGE_TITLE = document.title;
+  const tabTitle = (d) => ((d.titleAuto ? autoTitle(d.text) : d.title) ? displayTitle(d) + ' — Noteshack' : PAGE_TITLE);
   function updateTitle() {
     if (!current) return;
-    const t = displayTitle(current);
     if (document.activeElement !== titleInput) titleInput.value = current.titleAuto ? (autoTitle(current.text) || '') : current.title;
-    document.title = t + ' — Noteshack';
+    document.title = tabTitle(current);
   }
 
   titleInput.addEventListener('input', () => {
@@ -836,7 +839,7 @@
     current.title = v;
     current.titleAuto = !v;
     markDirty();
-    document.title = displayTitle(current) + ' — Noteshack';
+    document.title = tabTitle(current);
   });
   titleInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); placeCaretAtStart(); }

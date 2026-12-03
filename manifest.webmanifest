@@ -1,7 +1,7 @@
 {
   "name": "Noteshack",
   "short_name": "Noteshack",
-  "description": "A fast, private word processor and PDF editor that works offline.",
+  "description": "Free PDF editor and word processor in your browser. Edit PDFs and scans, fill and sign forms, open and save Word files. Private and works offline.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

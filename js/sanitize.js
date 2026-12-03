@@ -237,8 +237,14 @@
    *   page. Collapses source whitespace and drops colors, fonts and sizes that
    *   would fight this document's own look.
    */
+  // Event handler attributes (onerror=, onclick=…) are taken out of each tag
+  // before the browser reads the HTML at all: they would never run (the page's
+  // security policy blocks them, and clean() drops them), but newer browsers
+  // report each one they read as a policy violation.
+  const handlersOut = (h) => h.replace(/<[a-z][^>]*>/gi, (tag) => tag.replace(/[\s/]on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, ''));
+
   function html(input, opts = {}) {
-    const doc = new DOMParser().parseFromString('<!doctype html><html><body>' + String(input || ''), 'text/html');
+    const doc = new DOMParser().parseFromString('<!doctype html><html><body>' + handlersOut(String(input || '')), 'text/html');
     const body = doc.body;
     clean(body, opts, false);
     if (opts.external) dropBlockWhitespace(body);

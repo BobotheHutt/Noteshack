@@ -7,15 +7,45 @@
        (A meta tag, as GitHub Pages cannot send headers.) -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob: https://cdn.jsdelivr.net; connect-src 'self' data: blob: https://cdn.jsdelivr.net https://files.noteshack.org https://api.noteshack.org https://cloudflareinsights.com; worker-src 'self' blob:; frame-src 'self' blob:; media-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Noteshack</title>
-  <meta name="description" content="A free, private word processor and PDF editor that runs in your browser. Edit PDFs and scans, fill forms, open and save Word files. Works offline; nothing is uploaded.">
+  <title>Noteshack: free PDF editor and word processor, private and offline</title>
+  <meta name="description" content="Free PDF editor and word processor in your browser. Edit PDFs and scans, fill and sign forms, open and save Word files. Private and works offline.">
+  <!-- for search engines and shared links: the one address of the site, the
+       card a shared link shows, and what the page is (schema.org) -->
+  <link rel="canonical" href="https://noteshack.org/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Noteshack">
+  <meta property="og:url" content="https://noteshack.org/">
+  <meta property="og:title" content="Noteshack: free PDF editor and word processor">
+  <meta property="og:description" content="Free PDF editor and word processor in your browser. Edit PDFs and scans, fill and sign forms, open and save Word files. Private and works offline.">
+  <meta property="og:image" content="https://noteshack.org/share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Noteshack, a PDF editor and word processor in the browser">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "Noteshack",
+    "url": "https://noteshack.org/",
+    "description": "Free PDF editor and word processor in your browser. Edit PDFs and scans, fill and sign forms, open and save Word files. Private and works offline.",
+    "applicationCategory": "BusinessApplication",
+    "operatingSystem": "Any (runs in a web browser)",
+    "browserRequirements": "Requires JavaScript",
+    "inLanguage": ["en", "es", "fr", "de", "pt", "it"],
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "featureList": ["Edit the text of any PDF in its own font", "Fill in and sign PDF forms", "Turn scanned pages into editable text", "Open and save Word documents", "Translate documents and PDFs, keeping their layout", "Works offline; documents stay on your device"],
+    "screenshot": "https://noteshack.org/share.png"
+  }
+  </script>
   <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=62">
-  <script src="js/boot.js?v=62"></script>
-  <script src="js/i18n.js?v=62"></script>
+  <link rel="stylesheet" href="styles.css?v=63">
+  <script src="js/boot.js?v=63"></script>
+  <script src="js/i18n.js?v=63"></script>
   <style id="page-rule"></style>
 </head>
 <body class="view-page">
@@ -25,6 +55,7 @@
       <h2>Noteshack needs JavaScript</h2>
       <p>Noteshack is a word processor and PDF editor that runs entirely in your browser, so it needs JavaScript turned on for this site.</p>
       <p>That is also why your documents stay private: nothing you write or open is sent anywhere. The only code that runs is Noteshack's own; there are no ads or trackers.</p>
+      <p><a href="about.html">What Noteshack does</a></p>
     </div>
   </div>
 </noscript>
@@ -377,20 +408,20 @@
 <input type="file" id="pdf-add-input" accept=".pdf,application/pdf" hidden multiple>
 <input type="file" id="file-backup" accept=".json,application/json" hidden>
 
-<script src="js/icons.js?v=62"></script>
-<script src="js/sanitize.js?v=62"></script>
-<script src="js/markdown.js?v=62"></script>
-<script src="js/zip.js?v=62"></script>
-<script src="js/docx.js?v=62"></script>
-<script src="js/store.js?v=62"></script>
-<script src="js/fonts.js?v=62"></script>
-<script src="js/lang.js?v=62"></script>
-<script src="js/spell.js?v=62"></script>
-<script src="js/remote.js?v=62"></script>
-<script src="js/translate.js?v=62"></script>
-<script src="js/shaping.js?v=62"></script>
-<script src="js/pdf.js?v=62"></script>
-<script src="js/images.js?v=62"></script>
-<script src="js/app.js?v=62"></script>
+<script src="js/icons.js?v=63"></script>
+<script src="js/sanitize.js?v=63"></script>
+<script src="js/markdown.js?v=63"></script>
+<script src="js/zip.js?v=63"></script>
+<script src="js/docx.js?v=63"></script>
+<script src="js/store.js?v=63"></script>
+<script src="js/fonts.js?v=63"></script>
+<script src="js/lang.js?v=63"></script>
+<script src="js/spell.js?v=63"></script>
+<script src="js/remote.js?v=63"></script>
+<script src="js/translate.js?v=63"></script>
+<script src="js/shaping.js?v=63"></script>
+<script src="js/pdf.js?v=63"></script>
+<script src="js/images.js?v=63"></script>
+<script src="js/app.js?v=63"></script>
 </body>
 </html>
