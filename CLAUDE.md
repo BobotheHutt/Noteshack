@@ -70,8 +70,10 @@ keeps that title in the tab. `about.html` is a plain page saying what the app
 does, for people and search engines (update it, and `sitemap.xml`'s dates,
 when features change). `robots.txt` points to the sitemap; Cloudflare adds
 its own content signals in front of it. `tests/seo.spec.mjs` checks them.
-Still for the owner: register the site in Google Search Console and Bing
-Webmaster Tools (a DNS record in Cloudflare), then submit the sitemap.
+The site is registered in Google Search Console (a Domain property, verified
+by a TXT record in Cloudflare's DNS) and Bing Webmaster Tools (imported from
+Google), with the sitemap submitted to both. Their Performance pages show
+what people search to find it.
 
 ## Word files (`js/docx.js`)
 
