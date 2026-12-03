@@ -95,8 +95,9 @@ it, and so does Noteshack).
 - **Only components that allow commercial use.**
 - **User-facing text sounds human.** The welcome popup sells the app: what you
   get, no disclaimers (a warning belongs where the thing is chosen).
-- **Nothing in the text says "no analytics"** (there are analytics), and
-  nothing announces them either. That was decided; leave it.
+- **Nothing in the text says "no analytics" or "no trackers"** (there are
+  analytics: the owner sees traffic, nothing more), and nothing announces
+  them either. That was decided; leave it.
 - Reports are public GitHub issues and the form says so. Spam protection is
   the hidden field, 3 a minute per visitor and length checks; add Turnstile
   only if spam actually appears.
