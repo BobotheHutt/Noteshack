@@ -327,3 +327,26 @@ test('the online translator says when it has reached its limit', async ({ app: p
   // the refusal this test made
   errors.splice(0, errors.length, ...errors.filter((e) => !/429/.test(e)));
 });
+
+test('on a small device, a long document is flagged where the translator is chosen', async ({ app: p }) => {
+  await p.addInitScript(() => Object.defineProperty(navigator, 'deviceMemory', { get: () => 2 }));
+  await p.reload(); await p.waitForSelector('body.ready');
+  const para = '<p>' + 'The council will meet next week to talk about the new library and the roads. '.repeat(10) + '</p>';
+  await openHtml(p, 'Long.html', para.repeat(15));
+  await p.click('.menu-btn:has-text("Tools")');
+  await p.click('[data-action="translate"]');
+  const dlg = p.locator('dialog[open]');
+  const warn = dlg.locator('.slow-warn');
+  // into Spanish (direct): about 2,250 words is long
+  await dlg.getByRole('radio', { name: /^Spanish/ }).check();
+  await expect(warn).toBeVisible();
+  await expect(warn).toContainText('may take several minutes');
+  // the online translator is not flagged
+  await dlg.locator('input[name="tr-engine"][value="online"]').check();
+  await expect(warn).toBeHidden();
+  await dlg.locator('input[name="tr-engine"][value="ours"]').check();
+  await expect(warn).toBeVisible();
+  await warn.getByRole('button', { name: 'Don’t warn me again' }).click();
+  await expect(warn).toBeHidden();
+  expect(await p.evaluate(() => NpDevice.warnSlow)).toBe(false);
+});

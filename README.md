@@ -237,6 +237,7 @@ js/images.js           opens images in the PDF editor and saves them back as ima
 js/i18n.js             the app's own language: phrases, plurals, the test languages
 locales/               the app's phrases in Spanish, French, German, Portuguese and Italian
 js/lang.js             the languages, and working out which one a text is in
+js/device.js           what the device can take (for warnings before slow jobs, and how many scanned pages to read at once)
 js/spell.js            spell checking (js/spellworker.js runs Hunspell)
 js/translate.js        translation on the device: Noteshack's engine (Bergamot) or the browser's
 js/remote.js           downloads from files.noteshack.org: checked, and kept in the browser

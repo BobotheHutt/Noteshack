@@ -1435,3 +1435,8 @@ body.pdf-show-original .pdf-conv { visibility: hidden; }
 
 /* a form field only bots fill in (Report a problem) */
 .trap { position: absolute; left: -10000px; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+/* a phone: the note's words across, its buttons under them */
+@media (max-width: 520px) {
+  .update-note { flex-wrap: wrap; row-gap: 4px; }
+  .update-note > span { flex: 1 1 100%; padding-top: 2px; }
+}

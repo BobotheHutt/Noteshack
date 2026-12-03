@@ -166,6 +166,8 @@ export default async function globalSetup() {
     const app1 = [0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 8, 0, 0, 0, 0, 0, 0];
     files['photo-sideways.jpg'] = b64(new Uint8Array([...side.slice(0, 2), ...app1, ...side.slice(2)]));
     files['multi-scan.pdf'] = await scanPdf([scanPage(form1, { skew: 1.2 }), scanPage(form2, { sideways: true })]);
+    // ten scanned pages: enough to be asked first on a small device
+    files['scan10.pdf'] = await scanPdf(Array.from({ length: 10 }, (_, i) => scanPage(i % 2 ? form2 : form1)));
     return files;
   });
   for (const [name, data] of Object.entries(out)) fs.writeFileSync(path.join(FIXTURES, name), Buffer.from(data, 'base64'));

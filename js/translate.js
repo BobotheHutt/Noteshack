@@ -16,6 +16,7 @@
 
    NpTranslate.ours(from, to)          Noteshack's engine can do it
    NpTranslate.keepsFormatting(from, to)  and keeps bold, links… doing it
+   NpTranslate.throughEnglish(from, to)   and goes through English (twice the work)
    NpTranslate.browser(from, to)       Promise: 'available' | 'downloadable' | null
    NpTranslate.toDownload(from, to)    Promise: bytes still to download for ours
    NpTranslate.online(from, to)        the online service can do it
@@ -583,6 +584,7 @@
 
   window.NpTranslate = {
     ours: (from, to) => !!route(from, to),
+    throughEnglish: (from, to) => (route(from, to) || []).length === 2,
     // Noteshack's engine keeps formatting inside a paragraph, but not into
     // languages written without spaces between words (it loses its place)
     keepsFormatting: (from, to) => !['zh', 'zh_hant', 'ja', 'th'].includes(code(to)),

@@ -1896,9 +1896,13 @@
   const readLangOf = (code) => READ_LANGS[String(code || '').split('-')[0]] || null;
   const readLang = () => readLangOf((S.rec && S.rec.lang) || NpLang.preferred()) || 'eng';
 
+  // Each reader holds pages in memory, and a phone's tab is closed when it
+  // takes too much: a phone or tablet reads one page at a time (slower, but
+  // it finishes), and a computer as many as its memory and cores allow.
   function poolSize() {
     const cores = navigator.hardwareConcurrency || 2;
-    const mem = navigator.deviceMemory || 4;
+    const mem = NpDevice.memory || 4;
+    if (NpDevice.phone) return 1;
     return clamp(Math.min(cores - 1, mem <= 2 ? 1 : mem <= 4 ? 2 : 4), 1, 4);
   }
 
@@ -2442,10 +2446,13 @@
     if (!RQ.want.length && !RQ.running.size && S.rec === rec) finished();
   }
 
+  const readTimer = NpDevice.timer();
   function progress() {
     if (!RQ.whole || !RQ.total) return;
     const left = RQ.want.length + RQ.running.size;
-    if (left) api.status(_('Reading the document: page {page} of {total}…', { page: Math.min(RQ.total, RQ.total - left + 1), total: RQ.total }), 'pending');
+    if (!left) return;
+    const time = readTimer((RQ.total - left) / RQ.total);
+    api.status(_('Reading the document: page {page} of {total}…', { page: Math.min(RQ.total, RQ.total - left + 1), total: RQ.total }) + (time ? ' ' + time : ''), 'pending');
   }
 
   let saveSoon = 0;
@@ -2587,6 +2594,12 @@
       if (S.rec === rec && !RQ.running.has(info.entry.uid) && (await needsReading(info))) todo.push(info.entry.uid);
     }
     if (S.rec !== rec || !rec.readAll) return;
+    // many pages on a small device: asked first, once each time it is turned on
+    if (todo.length >= 10 && NpDevice.small && NpDevice.warnSlow && !(await readAllAnyway(todo.length))) {
+      if (S.rec === rec) { rec.readAll = false; updateReadAllUi(); changed(); }
+      return;
+    }
+    if (S.rec !== rec || !rec.readAll) return;
     if (!todo.length && !RQ.running.size) {
       api.toast(order.some((i) => rec.ocr && rec.ocr[i.entry.uid]) ? _('Every scanned page is already read.') : _('This PDF has no scanned pages: its text can be edited directly.'), 5000);
       return;
@@ -2596,6 +2609,19 @@
     RQ.whole = true;
     progress();
     pump();
+  }
+
+  async function readAllAnyway(n) {
+    const stop = el('input', { type: 'checkbox', id: 'slow-off' });
+    const v = await api.dialog({
+      title: _('Read the whole document?'),
+      body: el('div', { class: 'stack' },
+        el('p', { class: 'dlg-text' }, _n(n, 'Reading {n} scanned page can take a while on this device, and works it hard. You can keep working meanwhile, or read only the pages you click.', 'Reading {n} scanned pages can take a while on this device, and works it hard. You can keep working meanwhile, or read only the pages you click.')),
+        el('label', { class: 'welcome-hide' }, stop, el('span', {}, _('Don’t warn me again')))),
+      actions: [{ label: _('Only pages I click'), value: '' }, { label: _('Read them all'), value: 'go', primary: true }]
+    });
+    if (stop.checked) NpDevice.warnSlow = false;
+    return v === 'go';
   }
 
   function updateReadAllUi() {

@@ -23,7 +23,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.03-66';
+  const APP_VERSION = '2026.12.03-67';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -327,6 +327,9 @@
     const kinds = isPdf ? el('div', { class: 'engines', role: 'radiogroup', 'aria-label': _('Make') },
       el('label', { class: 'engine' }, asLayout, el('span', {}, el('strong', {}, _('The same layout')), el('span', { class: 'engine-note' }, _('A translated copy of the PDF: each paragraph in its place, in its font, a little smaller where the translation runs longer.')))),
       el('label', { class: 'engine' }, asDoc, el('span', {}, el('strong', {}, _('A document')), el('span', { class: 'engine-note' }, _('The words as paragraphs and headings, to check one by one against the original and save as Word or text.'))))) : null;
+    // a long job for this device: said where the translator is chosen
+    const srcWords = src.type === 'pdf' ? 0 : (src.words || 0);
+    const slowWarn = el('p', { class: 'dlg-text slow-warn', hidden: true });
     const keep = el('textarea', { class: 'input', rows: 3, placeholder: _('Names, brands, terms…'), 'aria-label': _('Leave these as they are') });
     keep.value = keepWords().join('\n');
 
@@ -362,11 +365,24 @@
       oursKind.textContent = !to || NpTranslate.keepsFormatting(from, to) ? _('Firefox’s translation engine. Keeps bold, links and other formatting.')
         : _('Firefox’s translation engine. Into this language, formatting inside a paragraph (bold, links) is not kept.');
       oursNote.textContent = '';
+      paintSlow();
       if (o) {
         const n = await NpTranslate.toDownload(from, to);
         if (n) oursNote.textContent = _('Downloads {size} the first time, kept for next time.', { size: mb(n) });
       }
     }
+    // long: 2,000 words, or 1,000 through English (twice the work); a PDF, 10 pages
+    function paintSlow() {
+      const long = isPdf ? (src.pageCount || (src.pages || []).length) >= 10 : srcWords >= (NpTranslate.throughEnglish(from, to) ? 1000 : 2000);
+      const show = !!to && ours.checked && NpDevice.small && NpDevice.warnSlow && long;
+      slowWarn.hidden = !show;
+      if (!show) return;
+      slowWarn.replaceChildren(
+        NpTranslate.online(from, to) ? _('A long document for this device: Noteshack’s translator may take several minutes, and works it hard. The online translator is quicker.')
+          : _('A long document for this device: Noteshack’s translator may take several minutes, and works it hard.'),
+        ' ', el('button', { class: 'link-btn', type: 'button', onclick: () => { NpDevice.warnSlow = false; slowWarn.hidden = true; } }, _('Don’t warn me again')));
+    }
+    engines.addEventListener('change', paintSlow);
     async function checkBrowser() {
       browserCan.clear();
       const f = from;
@@ -388,6 +404,7 @@
         el('label', { class: 'field' }, el('span', {}, _('From')), fromSel),
         el('div', { class: 'field' }, el('span', {}, _('Into')), search, list, none),
         engines,
+        slowWarn,
         isPdf ? el('div', { class: 'field' }, el('span', {}, _('Make')), kinds) : null,
         isPdf ? el('p', { class: 'dlg-text' }, _('Scanned pages are read first, in the language translated from.')) : null,
         el('label', { class: 'field' }, el('span', {}, _('Leave these as they are, one per line')), keep)),
@@ -410,11 +427,13 @@
   function progressDialog(title) {
     const status = el('p', { class: 'dlg-text', role: 'status' }, _('Starting…'));
     const bar = el('progress', { class: 'progress', max: 1, value: 0 });
+    const left = el('p', { class: 'dlg-text muted progress-left' });
+    const timeLeft = NpDevice.timer();
     let box = null;
     const p = { cancelled: false };
     const closed = dialog({
       title,
-      body: el('div', { class: 'stack' }, status, bar),
+      body: el('div', { class: 'stack' }, status, bar, left),
       actions: [{ label: _('Cancel'), value: 'cancel' }],
       onOpen: (d) => { box = d; }
     }).then((v) => { if (v !== 'done') p.cancelled = true; });
@@ -422,6 +441,7 @@
       if (p.cancelled) throw new Error('cancelled');
       status.textContent = text;
       if (frac != null) bar.value = frac; else bar.removeAttribute('value');
+      left.textContent = timeLeft(frac);
     };
     p.close = async () => { if (box && box.open) box.close('done'); await closed; };
     return p;
@@ -2381,10 +2401,13 @@
   }
 
   // Documents live only in this browser. Once work not yet backed up is
-  // three days old, a note offers a backup; after Later, a week before it
-  // asks again. (Only the times are kept, in this browser.)
+  // three days old, a note offers a backup; after Later it waits a week, then
+  // two, then four; "Don't remind me" (or the switch in Storage) stops it.
+  // (Only the times are kept, in this browser.)
   const BACKUP_SINCE = 'np.backup.since'; // when the first change since the last backup was saved
   const BACKUP_LATER = 'np.backup.later'; // when Later was last pressed
+  const BACKUP_LATERS = 'np.backup.laters'; // how many times, since the last backup
+  const BACKUP_OFF = 'np.backup.off';
   const DAY_MS = 86400000;
   function getNum(k) { try { return Number(localStorage.getItem(k)) || 0; } catch (e) { return 0; } }
   function setNum(k, v) { try { if (v) localStorage.setItem(k, String(v)); else localStorage.removeItem(k); } catch (e) { /* this time only */ } }
@@ -2395,12 +2418,15 @@
   }
   function backupReminder() {
     const since = getNum(BACKUP_SINCE), now = Date.now();
-    if (!since || now - since < 3 * DAY_MS || now - getNum(BACKUP_LATER) < 7 * DAY_MS || document.querySelector('.backup-note')) return;
-    const later = () => { setNum(BACKUP_LATER, Date.now()); note.remove(); };
+    const wait = 7 * DAY_MS * Math.min(4, 2 ** Math.max(0, getNum(BACKUP_LATERS) - 1));
+    if (getNum(BACKUP_OFF) || !since || now - since < 3 * DAY_MS || now - getNum(BACKUP_LATER) < wait || document.querySelector('.backup-note')) return;
+    const later = () => { setNum(BACKUP_LATER, Date.now()); setNum(BACKUP_LATERS, getNum(BACKUP_LATERS) + 1); note.remove(); };
+    const never = () => { setNum(BACKUP_OFF, 1); note.remove(); toast(_('No more reminders. You can turn them back on in Tools → Storage.'), 5000); };
     const note = el('div', { class: 'update-note backup-note', role: 'status' },
       el('span', {}, _('Your documents are kept only in this browser. Back them up to a file?')),
       el('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: () => backupAll() }, _('Back up')),
-      el('button', { class: 'link-btn note-later', type: 'button', onclick: later }, _('Later')));
+      el('button', { class: 'link-btn note-later', type: 'button', onclick: later }, _('Later')),
+      el('button', { class: 'link-btn note-later', type: 'button', onclick: never }, _('Don’t remind me')));
     noteStack().append(note);
   }
 
@@ -2516,6 +2542,10 @@
         el('li', {}, NpStore.persistent ? (persisted ? _('Storage is marked persistent: the browser will not clear it to free space.') : _('Storage is “best effort”: a browser short on disk space may clear it. Back up anything important.')) : _('This browser is not allowing storage (private window?). Work is kept only until you close the tab.')),
         downloadsLine),
       el('p', { class: 'muted' }, _('Your documents are kept. Translation models and fonts download again the first time they are needed.')),
+      el('label', { class: 'toggle-row' }, el('span', {}, _('Remind me to back up')),
+        el('input', { type: 'checkbox', class: 'switch', id: 'remind-backup', checked: !getNum(BACKUP_OFF), onchange: (e) => setNum(BACKUP_OFF, e.target.checked ? 0 : 1) })),
+      el('label', { class: 'toggle-row' }, el('span', {}, _('Warn me before slow jobs')),
+        el('input', { type: 'checkbox', class: 'switch', id: 'warn-slow', checked: NpDevice.warnSlow, onchange: (e) => { NpDevice.warnSlow = e.target.checked; } })),
       el('p', { class: 'muted' }, _('Tip: File → Back up all documents saves everything to one file you can restore on another computer.')));
     dialog({ title: _('Storage'), body });
   }
@@ -3438,6 +3468,7 @@
     download(new Blob([JSON.stringify(data)], { type: 'application/json' }), 'noteshack-backup-' + stamp + '.json');
     toast(_n(all.length, 'Backup downloaded ({n} document)', 'Backup downloaded ({n} documents)'));
     setNum(BACKUP_SINCE, 0);
+    setNum(BACKUP_LATERS, 0);
     const note = document.querySelector('.backup-note');
     if (note) note.remove();
   }

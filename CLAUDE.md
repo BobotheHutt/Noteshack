@@ -117,8 +117,28 @@ note on adding Noteshack to the Dock or Home Screen (Safari may clear a
 site's data after 7 days without a visit). Everyone gets a note at the
 bottom once work not yet backed up is three days old (`np.backup.since`,
 set at the first save after a backup, cleared by a backup), offering File →
-Back up all documents; Later waits a week (`np.backup.later`). Notes at the
-bottom stack in `.notes` (the new-version note goes there too).
+Back up all documents; Later waits a week, then two, then four
+(`np.backup.later`, `np.backup.laters`); "Don't remind me" or the switch in
+Tools → Storage turns it off (`np.backup.off`). Notes at the bottom stack in
+`.notes` (the new-version note goes there too).
+
+## Slow jobs on small devices (`js/device.js`)
+
+Benchmarked in December 2026 (20 scanned pages read in 37 s here, about 2.6
+GB at the peak with 3 readers; 2,300 words translated in 15 s, twice that
+through English): fine on a computer, minutes on a phone. So, all worked
+out in the browser, nothing sent:
+- Progress shows time left ("About 4 minutes left"), from how fast the job
+  has gone (`NpDevice.timer`): the translate dialog's progress and the
+  status bar while a whole scan is read.
+- A **small device** is a phone or tablet (touch screen under 820 px), or
+  one the browser says has 4 GB or less, or 2 cores or fewer. There, reading
+  10 or more scanned pages asks first ("Read them all" / "Only pages I
+  click"), and the translate dialog flags a long document for Noteshack's
+  translator (2,000 words, 1,000 through English; a PDF of 10 pages),
+  pointing to the online one. Each has "Don't warn me again"; the switch is
+  in Tools → Storage (`np.slow.off`).
+- A phone or tablet reads one scanned page at a time (memory).
 
 ## Rules of this codebase
 

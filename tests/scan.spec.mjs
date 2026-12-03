@@ -92,3 +92,24 @@ test.describe('when a reader hangs', () => {
     expect((await p.locator('.pdf-conv').allTextContents()).join(' ')).toContain('Springfield');
   });
 });
+
+test('on a small device, reading many scanned pages is asked first', async ({ app: p }) => {
+  // a phone, as the browser describes it
+  await p.addInitScript(() => Object.defineProperty(navigator, 'deviceMemory', { get: () => 2 }));
+  await p.reload(); await p.waitForSelector('body.ready');
+  await openFile(p, 'scan10.pdf');
+  await p.click('label[for="pdf-readall"]');
+  const dlg = p.locator('dialog[open]');
+  await expect(dlg).toContainText('Reading 10 scanned pages can take a while on this device');
+  await dlg.getByRole('button', { name: 'Only pages I click' }).click();
+  await expect(p.locator('#pdf-readall')).not.toBeChecked();
+  await expect(p.locator('.pdf-reading')).toHaveCount(0);
+  // Don't warn me again: it starts at once, and the switch in Storage is off
+  await p.click('label[for="pdf-readall"]');
+  await dlg.getByText('Don’t warn me again').click();
+  await dlg.getByRole('button', { name: 'Read them all' }).click();
+  await expect(p.locator('#pdf-readall')).toBeChecked();
+  await expect(p.locator('#save-status')).toContainText('Reading the document', { timeout: 60000 });
+  await p.click('label[for="pdf-readall"]');
+  expect(await p.evaluate(() => NpDevice.warnSlow)).toBe(false);
+});

@@ -115,3 +115,48 @@ test('a reminder to back up, once work not backed up is three days old', async (
   await expect(note).toHaveCount(0);
   expect(await p.evaluate(() => localStorage.getItem('np.backup.since'))).toBeNull();
 });
+
+test('backup reminders: Later waits longer each time; they can be turned off, and on again', async ({ app: p }) => {
+  const note = p.locator('.backup-note');
+  const DAY = 86400000;
+  const at = async (since, later, laters) => {
+    await p.evaluate(([a, b, c]) => { localStorage.setItem('np.backup.since', String(Date.now() - a)); localStorage.setItem('np.backup.later', String(Date.now() - b)); localStorage.setItem('np.backup.laters', String(c)); }, [since, later, laters]);
+    await p.reload(); await p.waitForSelector('body.ready');
+    await p.waitForTimeout(300);
+  };
+  // after one Later: a week; after two: two weeks; after three or more: four
+  await at(30 * DAY, 8 * DAY, 1); await expect(note).toHaveCount(1);
+  await at(30 * DAY, 8 * DAY, 2); await expect(note).toHaveCount(0);
+  await at(30 * DAY, 15 * DAY, 2); await expect(note).toHaveCount(1);
+  await at(30 * DAY, 15 * DAY, 5); await expect(note).toHaveCount(0);
+  await at(30 * DAY, 29 * DAY, 5); await expect(note).toHaveCount(1);
+  // Don't remind me: gone, and the switch in Storage says so
+  await note.getByRole('button', { name: 'Don’t remind me' }).click();
+  await expect(p.locator('#toast')).toContainText('No more reminders');
+  await at(60 * DAY, 60 * DAY, 0); await expect(note).toHaveCount(0);
+  await p.evaluate(() => document.querySelector('[data-action="storage"]').click());
+  const sw = p.locator('#remind-backup');
+  await expect(sw).not.toBeChecked();
+  await sw.click();
+  await expect(sw).toBeChecked();
+  await expect(p.locator('#warn-slow')).toBeChecked();
+  await p.keyboard.press('Escape');
+  await at(60 * DAY, 60 * DAY, 0); await expect(note).toHaveCount(1);
+});
+
+test('a job in progress says how long it has left', async ({ page: p }) => {
+  await p.goto('/'); await p.waitForSelector('body.ready');
+  const said = await p.evaluate(() => {
+    let now = 1e12;
+    Date.now = () => now;
+    const t = NpDevice.timer();
+    const out = [t(0)];
+    now += 2000; out.push(t(0.1)); // too soon to tell
+    now += 8000; out.push(t(0.2)); // 10 s for a fifth: 40 s to go
+    now += 50000; out.push(t(0.5)); // 60 s for half: a minute to go
+    out.push(t(0)); // a new stage: timed afresh
+    now += 1000; out.push(t(0.01));
+    return out;
+  });
+  expect(said).toEqual(['', '', 'Less than a minute left', 'About 1 minute left', '', '']);
+});
