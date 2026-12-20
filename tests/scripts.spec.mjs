@@ -86,6 +86,8 @@ test('a translation into Japanese breaks its lines between words, and keeps to t
   await p.click('[data-action="translate"]');
   const dlg = p.locator('dialog[open]');
   await dlg.getByRole('radio', { name: /^Japanese/ }).check();
+  // the browser's translator, stood in above (Noteshack's own is chosen first where it has the pair)
+  await dlg.getByRole('radio', { name: /This browser’s translator/ }).check();
   await dlg.getByRole('button', { name: 'Translate' }).click();
   await expect(p.locator('#toast')).toContainText('Translated, keeping the layout', { timeout: 120000 });
   await p.waitForTimeout(1200);
