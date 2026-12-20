@@ -97,6 +97,27 @@ export const test = base.extend({
     await page.goto('/');
     await page.waitForSelector('body.ready');
     await use(page);
+    // whatever the test made, the app stored it in a form its own checks
+    // (js/records.js) accept as it is: they repair only what the app never writes
+    const repaired = await page.evaluate(async () => {
+      if (typeof NpRecords === 'undefined' || !location.pathname.endsWith('/')) return [];
+      const db = await new Promise((r) => { const q = indexedDB.open('notepad-online'); q.onsuccess = () => r(q.result); q.onerror = () => r(null); });
+      if (!db || !db.objectStoreNames.contains('sources')) { if (db) db.close(); return []; }
+      const all = (s) => new Promise((r) => { const q = db.transaction(s).objectStore(s).getAll(); q.onsuccess = () => r(q.result); });
+      const keys = await new Promise((r) => { const q = db.transaction('sources').objectStore('sources').getAllKeys(); q.onsuccess = () => r(q.result); });
+      const srcs = await all('sources');
+      const docs = await all('docs');
+      db.close();
+      const out = [];
+      for (const d of docs) {
+        const r = d.type === 'pdf' ? NpRecords.pdfDoc(Object.assign({}, d, { sources: srcs[keys.indexOf(d.id)] || d.sources })) : NpRecords.textDoc(d);
+        if (!r || r.fixed) out.push((d.title || d.id) + (r ? ': ' + r.fixed + ' repairs' : ': not accepted'));
+      }
+      const st = JSON.parse(localStorage.getItem('np.settings') || 'null');
+      if (st && !NpRecords.same(NpRecords.appSettings(st), st)) out.push('app settings');
+      return out;
+    }).catch(() => []);
+    expect(repaired, 'records the app stored that its own checks had to repair').toEqual([]);
   }
 });
 export { expect };

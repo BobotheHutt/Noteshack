@@ -71,13 +71,19 @@
   }
   const customOf = (ref) => custom.get(keyOf(ref)) || null;
 
+  // a font id from the app's list or Fontsource's: plain words and hyphens
+  // (it goes into addresses and styles; anything else names no font)
+  const inCatalog = (id) => Object.prototype.hasOwnProperty.call(CATALOG, id);
+  const safeId = (id) => (NpRecords.isFontId(id) ? id : 'none');
+
   function cssFamily(ref) {
     const c = customOf(ref);
-    return 'np-' + ref.id + '-' + ref.weight + (ref.style === 'italic' ? 'i' : '') + (c ? '-scan' + c.n : '');
+    return 'np-' + safeId(ref.id) + '-' + (+ref.weight || 400) + (ref.style === 'italic' ? 'i' : '') + (c ? '-scan' + c.n : '');
   }
 
   function fileUrl(ref, subset, ext) {
-    if (CATALOG[ref.id] && (subset || 'latin') === 'latin') return 'vendor/fonts/' + ref.id + '/' + ref.id + '-latin-' + ref.weight + '-' + (ref.style || 'normal') + '.' + (ext || 'woff2');
+    if (!NpRecords.isFontId(ref.id) || !(+ref.weight > 0)) throw new Error('font not found');
+    if (inCatalog(ref.id) && (subset || 'latin') === 'latin') return 'vendor/fonts/' + ref.id + '/' + ref.id + '-latin-' + ref.weight + '-' + (ref.style || 'normal') + '.' + (ext || 'woff2');
     return CDN + ref.id + '/files/' + ref.id + '-' + (subset || 'latin') + '-' + ref.weight + '-' + (ref.style || 'normal') + '.' + (ext || 'woff2');
   }
 
@@ -102,8 +108,9 @@
   }
 
   async function getMeta(id) {
-    if (CATALOG[id]) return { id, family: CATALOG[id][0], category: CATALOG[id][1], weights: CATALOG[id][2], styles: ['normal', 'italic'] };
+    if (inCatalog(id)) return { id, family: CATALOG[id][0], category: CATALOG[id][1], weights: CATALOG[id][2], styles: ['normal', 'italic'] };
     if (meta.has(id)) return meta.get(id);
+    if (!NpRecords.isFontId(id)) return null;
     let m = null;
     try {
       const res = await fetch(CDN + id + '/metadata.json', { mode: 'cors' });
@@ -146,7 +153,7 @@
   const baseBytes = (ref) => cachedFetch(fileUrl(ref, null, 'woff'));
 
   function label(ref) {
-    const m = CATALOG[ref.id];
+    const m = inCatalog(ref.id) ? CATALOG[ref.id] : null;
     const name = (m && m[0]) || ref.family || ref.id;
     const wname = { 100: 'Thin', 200: 'Extra Light', 300: 'Light', 400: '', 500: 'Medium', 600: 'Semibold', 700: 'Bold', 800: 'Extra Bold', 900: 'Black' }[ref.weight] || '';
     return (name + ' ' + wname + (ref.style === 'italic' ? ' Italic' : '')).replace(/\s+/g, ' ').trim();
@@ -349,5 +356,5 @@
     return Object.assign({}, best.ref, { score: Math.round(best.s * 1000) / 1000, ranking: second.slice(0, 5).map((r) => r.ref.id + ' ' + r.ref.weight + ' ' + r.s.toFixed(3)) });
   }
 
-  window.NpFonts = { CATALOG, load, bytes, baseBytes, setCustom, keyOf, label, cssFamily, fromName, identify, score, parseName };
+  window.NpFonts = { CATALOG, inCatalog, load, bytes, baseBytes, setCustom, keyOf, label, cssFamily, fromName, identify, score, parseName };
 })();

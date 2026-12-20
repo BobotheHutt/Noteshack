@@ -70,7 +70,7 @@
       if (fam === 'kana') return /^zh/.test(o.lang || '') ? han(o.lang) : 'NotoSansJP';
       return fam;
     }
-    return BASE[o.family || 'sans'] || 'NotoSans';
+    return Object.prototype.hasOwnProperty.call(BASE, o.family) ? BASE[o.family] : 'NotoSans';
   }
   function styleOf(fam, o) {
     const s = (o.bold ? 'Bold' : '') + (o.italic && FONTS[fam].Italic ? 'Italic' : '');

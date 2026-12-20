@@ -826,7 +826,7 @@
     // and the file's own margins, side by side (inches)
     if (pgMar) settings.marginsIn = ['top', 'right', 'bottom', 'left'].map((k) => Math.round(Math.max(0, tw(pgMar, k) || 0) / 1440 * 100) / 100);
     const FONT_KEYS = { arial: 'arial', verdana: 'verdana', 'trebuchet ms': 'trebuchet', georgia: 'georgia', 'times new roman': 'times', garamond: 'garamond', 'courier new': 'mono' };
-    if (baseR.font && FONT_KEYS[baseR.font.toLowerCase()]) settings.font = FONT_KEYS[baseR.font.toLowerCase()];
+    if (baseR.font && Object.prototype.hasOwnProperty.call(FONT_KEYS, baseR.font.toLowerCase())) settings.font = FONT_KEYS[baseR.font.toLowerCase()];
     // the font every paragraph has unless it says otherwise
     const pageFont = settings.font ? baseR.font.toLowerCase() : null;
 

@@ -23,7 +23,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.03-67';
+  const APP_VERSION = '2026.12.20-68';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -92,7 +92,9 @@
   const fontByKey = (k) => FONTS.find((f) => f.key === k) || FONTS[0];
   // a document's margins: a Word file's own (top, right, bottom, left, in
   // inches), or the preset chosen in Page setup
-  const marginCss = (s) => (Array.isArray(s.marginsIn) && s.marginsIn.length === 4 ? s.marginsIn.map((v) => v + 'in').join(' ') : MARGINS[s.margins].css);
+  // (built from numbers and presets only: these go into styles and exported pages)
+  const marginCss = (s) => (Array.isArray(s.marginsIn) && s.marginsIn.length === 4 ? s.marginsIn.map((v) => (+v || 0) + 'in').join(' ')
+    : (Object.prototype.hasOwnProperty.call(MARGINS, s.margins) ? MARGINS[s.margins] : MARGINS.normal).css);
   const firstFamily = (css) => String(css || '').split(',')[0].replace(/["']/g, '').trim().toLowerCase();
 
   const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 60, 72];
@@ -100,7 +102,8 @@
   const PAPER = { letter: { w: '8.5in', h: '11in', css: 'letter', label: _('Letter (8.5 × 11 in)') }, a4: { w: '210mm', h: '297mm', css: 'A4', label: _('A4 (210 × 297 mm)') } };
   const MARGINS = { narrow: { css: '0.5in', label: _('Narrow (0.5 in)') }, normal: { css: '1in', label: _('Normal (1 in)') }, wide: { css: '1.5in', label: _('Wide (1.5 in)') } };
 
-  const DOC_DEFAULTS = { font: 'sans', size: 12, lineHeight: 1.5, paper: 'letter', margins: 'normal' };
+  // a document's paper, by its page settings
+  const paperOf = (s) => (Object.prototype.hasOwnProperty.call(PAPER, s.paper) ? PAPER[s.paper] : PAPER.letter);
 
   const PALETTE = [
     '#000000', '#434343', '#666666', '#999999', '#b7b7b7', '#cccccc', '#d9d9d9', '#efefef', '#f3f3f3', '#ffffff',
@@ -120,10 +123,8 @@
   /* =========================================================== settings */
 
   const SETTINGS_KEY = 'np.settings';
-  const settings = Object.assign({
-    theme: 'system', view: 'page', zoom: 1, sidebar: true, spellcheck: true, smartMd: true, marks: false,
-    voice: '', rate: 1, lastDoc: null, defaults: Object.assign({}, DOC_DEFAULTS)
-  }, (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch (e) { return {}; } })());
+  // checked as they are read (js/records.js): every value is one the app can use
+  const settings = NpRecords.appSettings((() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch (e) { return {}; } })());
 
   function saveSettings() {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* private mode: settings last for this visit */ }
@@ -142,12 +143,13 @@
     return {
       id: uid(), title, titleAuto: !title, html, text: '', words: 0,
       created: now, updated: now, lastVersion: 0, goal: 0,
-      settings: Object.assign({}, DOC_DEFAULTS, settings.defaults)
+      settings: NpRecords.pageSettings(settings.defaults)
     };
   }
 
+  // the open document's page settings, checked when it was opened or made
   function docSettings() {
-    return Object.assign({}, DOC_DEFAULTS, current && current.settings);
+    return current && current.settings ? current.settings : settings.defaults;
   }
 
   function serialize() {
@@ -689,7 +691,14 @@
     hideImageFrame();
     stopSpeaking();
     current = doc;
-    current.settings = Object.assign({}, DOC_DEFAULTS, current.settings);
+    // stored by an older version, or restored: checked, and saved again if repaired
+    // (a PDF is checked by NpPdf.open, once it knows how many pages each file has)
+    let repaired = false;
+    if (doc.type !== 'pdf') {
+      const checked = NpRecords.textDoc(doc, settings.defaults);
+      NpRecords.adopt(doc, checked.doc);
+      repaired = checked.fixed > 0;
+    }
     const mobile = matchMedia('(max-width: 899px)').matches;
     document.body.classList.toggle('pdf-mode', doc.type === 'pdf');
     if (doc.type === 'pdf') {
@@ -727,6 +736,7 @@
     showReview();
     if (!opts.noFocus && !matchMedia('(max-width: 899px)').matches) placeCaretAtStart();
     if (matchMedia('(max-width: 899px)').matches) setSidebar(false, true);
+    if (repaired) markDirty();
   }
 
   function placeCaretAtStart() {
@@ -810,7 +820,7 @@
     if (current && dirty) await saveNow();
     await dropBlankCurrent();
     const doc = newDocRecord(html, title);
-    if (opts.settings) Object.assign(doc.settings, opts.settings);
+    if (opts.settings) doc.settings = NpRecords.pageSettings(Object.assign({}, doc.settings, opts.settings), settings.defaults);
     const tmp = document.createElement('div');
     tmp.innerHTML = html.replace(/<\/(p|h[1-6]|li|div|pre|blockquote|tr)>/g, '$&\n');
     doc.text = tmp.textContent || '';
@@ -2261,8 +2271,8 @@
     };
     // a Word file's own margins stay unless another preset is chosen
     if (s.marginsIn && next.margins === s.margins) next.marginsIn = s.marginsIn;
-    current.settings = next;
-    if (body.querySelector('#ps-default').checked) { settings.defaults = Object.assign({}, next); saveSettings(); }
+    current.settings = NpRecords.pageSettings(next, settings.defaults);
+    if (body.querySelector('#ps-default').checked) { settings.defaults = NpRecords.pageSettings(next); saveSettings(); }
     applyDocSettings();
     markDirty();
   }
@@ -3073,11 +3083,11 @@
   function exportCss() {
     const s = docSettings();
     return [
-      'body{margin:0;background:#f3f4f6;color:#1f2328;font-family:' + fontByKey(s.font).css + ';font-size:' + s.size + 'pt;line-height:' + s.lineHeight + '}',
-      'article{box-sizing:border-box;max-width:' + PAPER[s.paper].w + ';margin:24px auto;padding:' + marginCss(s) + ';background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.1);white-space:pre-wrap;overflow-wrap:break-word}',
+      'body{margin:0;background:#f3f4f6;color:#1f2328;font-family:' + fontByKey(s.font).css + ';font-size:' + (+s.size || 12) + 'pt;line-height:' + (+s.lineHeight || 1.5) + '}',
+      'article{box-sizing:border-box;max-width:' + paperOf(s).w + ';margin:24px auto;padding:' + marginCss(s) + ';background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.1);white-space:pre-wrap;overflow-wrap:break-word}',
       '@media (max-width:700px){article{margin:0;padding:20px}}',
       '@media print{body{background:#fff}article{box-shadow:none;margin:0;padding:0;max-width:none}}',
-      '@page{size:' + PAPER[s.paper].css + ';margin:' + marginCss(s) + '}',
+      '@page{size:' + paperOf(s).css + ';margin:' + marginCss(s) + '}',
       'p{margin:0}h1,h2,h3,h4{line-height:1.25;margin:.9em 0 .35em}h1{font-size:2em}h2{font-size:1.5em}h3{font-size:1.25em}',
       'blockquote{margin:.6em 0;padding:.1em 0 .1em 1em;border-left:3px solid #c9ced6;color:#4b5563}',
       'pre{background:#f3f4f6;padding:.8em 1em;border-radius:6px;font-family:"Courier New",monospace;font-size:.9em;white-space:pre-wrap}',
@@ -3461,7 +3471,10 @@
     await saveNow();
     const all = [];
     for (const d of await NpStore.allDocs()) {
-      all.push(d.type === 'pdf' ? Object.assign({}, d, { sources: ((await NpStore.getSources(d)) || []).map(bufToB64) }) : d);
+      if (d.type !== 'pdf') { all.push(d); continue; }
+      // the file itself, and fonts made from a scan's letters, as base64
+      const scanFonts = d.scanFonts ? Object.fromEntries(Object.entries(d.scanFonts).filter(([, v]) => v instanceof ArrayBuffer).map(([k, v]) => [k, bufToB64(v)])) : undefined;
+      all.push(Object.assign({}, d, { sources: ((await NpStore.getSources(d)) || []).map(bufToB64) }, scanFonts ? { scanFonts } : {}));
     }
     const data = { app: 'notepad-online', format: 1, exported: new Date().toISOString(), docs: all };
     const stamp = new Date().toISOString().slice(0, 10);
@@ -3487,25 +3500,6 @@
     return out.buffer;
   }
 
-  // A PDF from a backup: keep only the fields the editor knows, with sane types.
-  function restoredPdf(raw, id) {
-    const num = (v) => (Number.isFinite(+v) ? +v : 0);
-    const items = (Array.isArray(raw.items) ? raw.items : []).filter((it) => it && typeof it === 'object' && typeof it.page === 'string' &&
-      ['text', 'image', 'highlight', 'whiteout', 'box', 'ink', 'hand'].includes(it.type) && (it.type !== 'image' || /^data:image\/(png|jpeg);base64,/.test(it.src)));
-    return Object.assign(newDocRecord('', String(raw.title || 'PDF')), {
-      id, type: 'pdf', titleAuto: false, text: String(raw.text || ''),
-      created: num(raw.created) || Date.now(), updated: num(raw.updated) || Date.now(),
-      sources: raw.sources.map(b64ToBuf),
-      pages: raw.pages.filter((p) => p && typeof p.uid === 'string').map((p) => ({ uid: p.uid, src: num(p.src), index: num(p.index), rotate: num(p.rotate) % 360, w: num(p.w), h: num(p.h),
-        ...(num(p.skew) && Math.abs(num(p.skew)) <= 10 ? { skew: num(p.skew), paper: /^#[0-9a-f]{6}$/i.test(p.paper) ? p.paper : '#ffffff' } : {}) })),
-      pageCount: raw.pages.length, items, fields: raw.fields && typeof raw.fields === 'object' ? raw.fields : {},
-      lang: NpLang.has(raw.lang) ? raw.lang : undefined, langAuto: raw.langAuto === false ? false : undefined,
-      // an image opened as a PDF: what to download it as
-      origin: raw.origin && ['jpeg', 'png', 'webp', 'tiff', 'bmp'].includes(raw.origin.format) && Array.isArray(raw.origin.dpi)
-        ? { format: raw.origin.format, dpi: raw.origin.dpi.map(num).filter((d) => d > 0) } : undefined
-    });
-  }
-
   async function restoreBackupFile(file) {
     let data;
     try { data = JSON.parse(await file.text()); } catch (e) { toast(_('That is not a Noteshack backup file.')); return; }
@@ -3513,37 +3507,37 @@
     if (!data || data.app !== 'notepad-online' || !Array.isArray(data.docs)) { toast(_('That is not a Noteshack backup file.')); return; }
     let added = 0;
     let skipped = 0;
+    let failed = 0;
+    let left = 0; // items that were damaged, left out
     for (const raw of data.docs) {
-      if (raw && raw.type === 'pdf' && Array.isArray(raw.sources) && Array.isArray(raw.pages)) {
-        const existing = docs.find((d) => d.id === raw.id);
-        if (existing && existing.updated === raw.updated) { skipped++; continue; }
-        try {
-          const doc = restoredPdf(raw, existing ? uid() : String(raw.id || uid()));
-          await NpStore.putDoc(doc);
-          docs.push(doc);
-          added++;
-        } catch (e) { /* a damaged entry is skipped */ }
-        continue;
-      }
-      if (!raw || typeof raw.html !== 'string') continue;
-      const existing = docs.find((d) => d.id === raw.id);
-      if (existing && existing.updated === raw.updated && existing.html === raw.html) { skipped++; continue; }
-      const doc = Object.assign(newDocRecord(), {
-        id: existing ? uid() : String(raw.id || uid()),
-        title: String(raw.title || ''), titleAuto: !!raw.titleAuto || !raw.title,
-        html: NpSanitize.html(raw.html), text: String(raw.text || ''), words: +raw.words || 0,
-        created: +raw.created || Date.now(), updated: +raw.updated || Date.now(),
-        goal: +raw.goal || 0, settings: Object.assign({}, DOC_DEFAULTS, raw.settings),
-        lang: NpLang.has(raw.lang) ? raw.lang : undefined, langAuto: raw.langAuto === false ? false : undefined
-      });
-      await NpStore.putDoc(doc);
+      const existing = raw && typeof raw === 'object' ? docs.find((d) => d.id === raw.id) : null;
+      if (existing && existing.updated === raw.updated && (raw.type === 'pdf' || existing.html === raw.html)) { skipped++; continue; }
+      // every entry is checked as a whole (js/records.js), the way an open document is
+      let checked = null;
+      try {
+        checked = raw && raw.type === 'pdf'
+          ? NpRecords.pdfDoc(Object.assign({}, raw, { sources: Array.isArray(raw.sources) ? raw.sources.map(b64ToBuf) : null }), { defaults: settings.defaults })
+          : NpRecords.textDoc(raw, settings.defaults);
+      } catch (e) { checked = null; /* not base64 */ }
+      if (!checked) { failed++; continue; }
+      const doc = checked.doc;
+      doc.id = existing || !NpRecords.isId(raw.id) ? uid() : raw.id;
+      doc.lastVersion = 0;
+      // a translation's review is not carried over: its originals stay with the first copy
+      delete doc.translation;
+      if (doc.type !== 'pdf') doc.html = NpSanitize.html(doc.html);
+      try { await NpStore.putDoc(doc); } catch (e) { failed++; continue; }
       docs.push(doc);
       added++;
+      left += checked.dropped;
     }
     sortDocs();
     renderDocList();
-    toast(_n(added, 'Restored {n} document', 'Restored {n} documents') + (skipped ? ' ' + _n(skipped, '({n} already here)', '({n} already here)') : ''));
+    toast([_n(added, 'Restored {n} document', 'Restored {n} documents') + (skipped ? ' ' + _n(skipped, '({n} already here)', '({n} already here)') : ''),
+      left ? _n(left, '{n} damaged item was left out.', '{n} damaged items were left out.') : '',
+      failed ? _n(failed, '{n} document could not be restored.', '{n} documents could not be restored.') : ''].filter(Boolean).join(' '), left || failed ? 8000 : undefined);
   }
+
 
   $('#file-backup').addEventListener('change', (e) => {
     const f = e.target.files[0];
@@ -3729,12 +3723,12 @@
     const s = docSettings();
     const st = page.style;
     st.setProperty('--doc-font', fontByKey(s.font).css);
-    st.setProperty('--doc-size', s.size + 'pt');
-    st.setProperty('--doc-lh', String(s.lineHeight));
-    st.setProperty('--paper-w', PAPER[s.paper].w);
-    st.setProperty('--paper-h', PAPER[s.paper].h);
+    st.setProperty('--doc-size', (+s.size || 12) + 'pt');
+    st.setProperty('--doc-lh', String(+s.lineHeight || 1.5));
+    st.setProperty('--paper-w', paperOf(s).w);
+    st.setProperty('--paper-h', paperOf(s).h);
     st.setProperty('--paper-pad', marginCss(s));
-    $('#page-rule').textContent = '@page { size: ' + PAPER[s.paper].css + '; margin: ' + marginCss(s) + '; }';
+    $('#page-rule').textContent = '@page { size: ' + paperOf(s).css + '; margin: ' + marginCss(s) + '; }';
     // until the cursor lands somewhere, the toolbar shows the document's defaults
     tbFont.value = s.font;
     tbSize.value = String(s.size);

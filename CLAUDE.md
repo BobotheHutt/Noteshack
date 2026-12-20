@@ -112,6 +112,22 @@ it, and so does Noteshack).
 
 ## Keeping documents safe
 
+**Stored data comes in through `js/records.js`**, the one place that says
+what a document, its page settings, the app's settings (`np.settings`) and
+the PDF tools' style (`np.pdfStyle`) may hold. Restore, opening a document
+(a PDF once its page counts are known, in `NpPdf.open`), reading the
+browser's storage and every way page settings are written go through it. A
+bad value gets the user's own default; what cannot be repaired is left out
+and counted ("2 damaged items were left out."); a repaired record is saved
+again. Fields nothing reads are kept. A new field the app stores gets its
+check there in the same change: every test ends by checking that the app's
+own records pass unrepaired (`tests/helpers.mjs`), and `tests/records.spec.mjs`
+restores a backup with something wrong in every place. Output is built so a
+bad value can do nothing anyway: colours only as `#rrggbb`, numbers as
+numbers, font ids checked before they become addresses, ids escaped in
+selectors, lookups by own key. Backups carry PDFs' scan text and the fonts
+made from a scan's letters (base64).
+
 Documents live only in the browser (IndexedDB). Safari users get a one-time
 note on adding Noteshack to the Dock or Home Screen (Safari may clear a
 site's data after 7 days without a visit). Everyone gets a note at the
@@ -163,11 +179,11 @@ out in the browser, nothing sent:
 
 ## Open work
 
-0. **The December 2026 audit (`AUDIT.md`)**: items 1–6 first (two tabs
-   on one document, failed saves, PDF inherited page attributes, encrypted
-   added PDFs, unchecked backup settings, the translation budget per
-   visitor), then 7–13 and the improvements. Tick them off there as they
-   land.
+0. **The December 2026 audit (`AUDIT.md`)**: #5 is done (v68). Next, one
+   at a time with the owner agreeing each plan: 3 (PDF inherited page
+   attributes), 4 (encrypted PDFs), 2 (failed saves), 6 (translation budget
+   per visitor), 1 (two tabs on one document); then 7–13 and the
+   improvements. Tick them off there as they land.
 1. Later, only if asked: translation with your own key (DeepL, Google…); a
    Buy Me a Coffee link.
 2. Reading a scan in WebKit once found no text (not seen again). A test

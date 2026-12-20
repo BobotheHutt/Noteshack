@@ -14,14 +14,14 @@ Items 1–6 are being fixed first; the rest wait.
 | 2 | **Opening another document after a failed save loses the failed one.** `openDoc`, New and Back up carry on, and nothing retries it. | `js/app.js` `saveNow` callers |
 | 3 | **Saving a PDF whose pages inherit MediaBox/Resources from an inner page-tree node** (no edits needed) gives Letter-size pages with no fonts: the pages are re-added under the root. | `js/pdf.js` `exportPdf` |
 | 4 | **Pages added from an encrypted PDF are written still encrypted** (garbage). An owner-password PDF can be edited and only refuses at download. | `js/pdf.js` |
-| 5 | **A backup's document settings are not checked.** `size` etc. go into the exported HTML's `<style>`, so a crafted backup puts a live script in an export; a bad `paper` stops the document opening, on every reload. | `js/app.js` restore, `exportCss` |
+| 5 | ~~**A backup's document settings are not checked.**~~ **Fixed (v68):** every stored record and setting now comes in through `js/records.js` (restore, open, the browser's storage, each way page settings are written), with the user's defaults for bad values and damaged parts left out and counted; styles, font addresses and selectors are built so a bad value can do nothing. The same gap was closed for PDF items, pages, form fields, scan text and the app's and PDF tools' settings. | `js/records.js` |
 | 6 | **One IP can use up the day's online-translation budget in about 2 minutes** (60 requests a minute; ~117 large CJK requests hold $1). | `worker/index.js`, `tools/worker.py` |
 
 ### Should fix
 
 | # | Finding |
 |---|---|
-| 7 | Backups: restore drops scan text (`ocr`) and scan letter shapes (`scanFonts`, ArrayBuffers that JSON writes as `{}`); a large library makes `JSON.stringify` fail with no message; a quota error mid-restore stops with no summary; restore and version history have no tests. |
+| 7 | Backups: ~~restore drops scan text (`ocr`) and scan letter shapes (`scanFonts`, ArrayBuffers that JSON writes as `{}`)~~ (fixed in v68 with #5); a large library makes `JSON.stringify` fail with no message; a quota error mid-restore stops with no summary; restore and version history have no tests. | *Scan text and letters: fixed in v68 with #5.* Backups: restore drops scan text (`ocr`) and scan letter shapes (`scanFonts`, ArrayBuffers that JSON writes as `{}`); a large library makes `JSON.stringify` fail with no message; a quota error mid-restore stops with no summary; restore and version history have no tests. |
 | 8 | Offline, `sw.js` can serve the previous release's code: it precaches unversioned URLs (maybe stale at Cloudflare) and matches with `ignoreSearch`. |
 | 9 | Word export: `rowspan` dropped (cells shift); nested "1.1." lists numbered from the wrong parent; RTL written as LTR (no `w:bidi`/`w:rtl`). |
 | 10 | Word import: Strict OOXML opens empty with no error; EMF/WMF/TIFF shown as broken PNGs; no size cap when inflating (zip bomb). |

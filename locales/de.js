@@ -596,6 +596,8 @@ NpI18n.add({
   "Backup downloaded ({n} documents)": {"one": "Sicherung heruntergeladen ({n} Dokument)", "other": "Sicherung heruntergeladen ({n} Dokumente)"},
   "Restored {n} documents": {"one": "{n} Dokument wiederhergestellt", "other": "{n} Dokumente wiederhergestellt"},
   "({n} already here)": {"one": "({n} schon vorhanden)", "other": "({n} schon vorhanden)"},
+  "{n} damaged items were left out.": {"one": "{n} beschädigtes Element wurde weggelassen.", "other": "{n} beschädigte Elemente wurden weggelassen."},
+  "{n} documents could not be restored.": {"one": "{n} Dokument konnte nicht wiederhergestellt werden.", "other": "{n} Dokumente konnten nicht wiederhergestellt werden."},
   "{n} pages": {"one": "{n} Seite", "other": "{n} Seiten"},
   "{n} words": {"one": "{n} Wort", "other": "{n} Wörter"},
   "{selected} of {n} words": {"one": "{selected} von {n} Wort", "other": "{selected} von {n} Wörtern"},

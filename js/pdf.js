@@ -30,13 +30,18 @@
   const LINE = 1.2;
   const CSS_FAMILY = { sans: 'Helvetica, Arial, sans-serif', serif: '"Times New Roman", Times, serif', mono: '"Courier New", Courier, monospace' };
   const SIZES = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 60, 72, 96];
+  // Values written into styles and the saved file are taken only in a form
+  // that cannot carry anything else, even if a bad one got into a record.
+  const famOf = (it) => (NpRecords.FAMILIES.includes(it.family) ? it.family : 'sans');
+  const cssColor = (v, fallback) => (NpRecords.isColor(v) ? v : fallback);
+  const cssWeight = (it) => +(it.font ? it.font.weight : it.bold ? 700 : 400) || 400;
 
   const measureCtx = document.createElement('canvas').getContext('2d');
   // CSS font-family for an item: the matched font when it has one, with the
   // closest standard family behind it while that font is still loading.
   // (with Noto behind it for scripts the font lacks: js/shaping.js)
   function familyCss(it) {
-    return (it.font ? '"' + NpFonts.cssFamily(it.font) + '", ' : '') + NpShape.css(S.rec && S.rec.lang) + ', ' + CSS_FAMILY[it.family || 'sans'];
+    return (it.font ? '"' + NpFonts.cssFamily(it.font) + '", ' : '') + NpShape.css(S.rec && S.rec.lang) + ', ' + CSS_FAMILY[famOf(it)];
   }
   function fontCss(it, sizePx) {
     const w = it.font ? it.font.weight : it.bold ? 700 : 400;
@@ -90,8 +95,7 @@
     nodeBefore: new WeakMap(), // a box being edited → the undo snapshot from before the edit
     observer: null,
     thumbObserver: null,
-    style: Object.assign({ family: 'sans', size: 12, color: '#111111', bold: false, italic: false, ink: '#d93025', inkWidth: 2, box: '#d93025', boxWidth: 2, hl: '#fde047', white: '#ffffff' },
-      (() => { try { return JSON.parse(localStorage.getItem('np.pdfStyle') || '{}'); } catch (e) { return {}; } })())
+    style: NpRecords.storedPdfStyle() // checked as it is read (js/records.js)
   };
 
   const el = (...a) => api.el(...a);
@@ -353,6 +357,13 @@
       return;
     }
     if (S.rec !== rec) return;
+    // checked as a whole now that each file's page count is known (js/records.js):
+    // stored by an older version, or restored from a backup
+    const checked = NpRecords.pdfDoc(rec, { style: S.style, pageCounts: S.docs.map((d) => d.numPages) });
+    if (checked) {
+      NpRecords.adopt(rec, checked.doc);
+      if (checked.dropped) api.toast(_n(checked.dropped, '{n} damaged item was left out.', '{n} damaged items were left out.'), 8000);
+    }
     if (!rec.pages.length) {
       for (let i = 0; i < S.docs[0].numPages; i++) rec.pages.push({ uid: uid(), src: 0, index: i, rotate: 0 });
       rec.pageCount = rec.pages.length;
@@ -384,6 +395,8 @@
     if (used.length && typeof NpFonts !== 'undefined') {
       Promise.all(used.map((f) => NpFonts.load(f).catch(() => null))).then(() => { if (S.rec === rec) renderAllOverlays(); });
     }
+    // repaired: kept that way
+    if (checked && checked.fixed) api.changed();
   }
 
   function close() {
@@ -651,7 +664,7 @@
     const mine = S.rec.items.filter((i) => i.page === info.entry.uid);
     showScripts(info, mine);
     // patches over replaced text go underneath everything else
-    const coverDiv = (c, color, id) => el('div', { class: 'pdf-cover', 'data-id': id || null, style: 'left:' + px(c.x) + ';top:' + px(c.y) + ';width:' + px(c.w) + ';height:' + px(c.h) + ';background:' + color });
+    const coverDiv = (c, color, id) => el('div', { class: 'pdf-cover', 'data-id': id || null, style: 'left:' + px(c.x) + ';top:' + px(c.y) + ';width:' + px(c.w) + ';height:' + px(c.h) + ';background:' + cssColor(color, '#ffffff') });
     for (const it of mine) {
       if (it.cover) layer.append(coverDiv(it.cover, it.cover.color));
       if (it.anchored) {
@@ -702,8 +715,8 @@
         }
         const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         p.setAttribute('d', inkPath(it.points));
-        p.setAttribute('stroke', it.color);
-        p.setAttribute('stroke-width', it.width);
+        p.setAttribute('stroke', cssColor(it.color, '#d93025'));
+        p.setAttribute('stroke-width', +it.width || 2);
         p.setAttribute('data-id', it.id);
         if (it.id === S.sel) p.setAttribute('class', 'sel');
         svg.append(p);
@@ -768,11 +781,11 @@
         const d = el('div', {
           class: 'pdf-item pdf-textbox pdf-run pdf-conv' + (r.o && doubtful(r.o) ? ' pdf-doubt' : ''), 'data-id': it.id,
           'data-fix': r.o ? it.id + ':' + it.words.indexOf(r.o) : null, title: r.o && doubtful(r.o) ? _('This word may have been misread: right-click to check it against the scan') : null,
-          style: 'left:' + px(r.x) + ';top:' + px(r.base - BASELINE[it.family] * it.size) + ';font-size:' + px(it.size) + ';font-family:' + familyCss(r.st).replace(/"/g, "'") +
-            ';color:' + it.color + ';font-weight:' + (r.st.font ? r.st.font.weight : r.st.bold ? 700 : 400) + ';font-style:' + (r.st.italic ? 'italic' : 'normal') +
+          style: 'left:' + px(r.x) + ';top:' + px(r.base - BASELINE[famOf(it)] * it.size) + ';font-size:' + px(it.size) + ';font-family:' + familyCss(r.st).replace(/"/g, "'") +
+            ';color:' + cssColor(it.color, '#111111') + ';font-weight:' + cssWeight(r.st) + ';font-style:' + (r.st.italic ? 'italic' : 'normal') +
             (Math.abs(r.scaleX - 1) > 0.002 ? ';transform:scaleX(' + r.scaleX.toFixed(3) + ');transform-origin:0 0' : '')
         });
-        if (it.smallCaps) d.append(...scParts(r.text, it.smallCaps).map((q) => (q.small ? el('span', { style: 'font-size:' + q.k + 'em' }, q.t) : document.createTextNode(q.t))));
+        if (it.smallCaps) d.append(...scParts(r.text, it.smallCaps).map((q) => (q.small ? el('span', { style: 'font-size:' + (+q.k || 1) + 'em' }, q.t) : document.createTextNode(q.t))));
         else d.textContent = r.text;
         frag.append(d);
       }
@@ -784,8 +797,8 @@
       for (const r of layoutEdit(it).runs) {
         const d = el('div', {
           class: 'pdf-item pdf-textbox pdf-run' + (sel ? ' sel' : '') + (it.scan ? ' pdf-scan-text' : ''), 'data-id': it.id,
-          style: 'left:' + px(r.x) + ';top:' + px(r.base - BASELINE[it.family] * it.size) + ';font-size:' + px(it.size) + ';font-family:' + familyCss(it).replace(/"/g, "'") +
-            ';color:' + it.color + ';font-weight:' + (it.font ? it.font.weight : it.bold ? 700 : 400) + ';font-style:' + (it.italic ? 'italic' : 'normal') +
+          style: 'left:' + px(r.x) + ';top:' + px(r.base - BASELINE[famOf(it)] * it.size) + ';font-size:' + px(it.size) + ';font-family:' + familyCss(it).replace(/"/g, "'") +
+            ';color:' + cssColor(it.color, '#111111') + ';font-weight:' + cssWeight(it) + ';font-style:' + (it.italic ? 'italic' : 'normal') +
             (it.scan ? ';filter:blur(' + Math.max(0.2, 0.16 * S.scale).toFixed(2) + 'px)' : '') +
             (r.scaleX < 1 ? ';transform:scaleX(' + r.scaleX.toFixed(3) + ');transform-origin:0 0' : '')
         });
@@ -798,7 +811,7 @@
       const d = el('div', {
         class: 'pdf-item pdf-textbox' + (sel ? ' sel' : ''), 'data-id': it.id,
         style: 'left:' + px(it.x) + ';top:' + px(it.y) + ';font-size:' + px(it.size) + ';font-family:' + familyCss(it).replace(/"/g, "'") +
-          ';color:' + it.color + ';font-weight:' + (it.font ? it.font.weight : it.bold ? 700 : 400) + ';font-style:' + (it.italic ? 'italic' : 'normal') +
+          ';color:' + cssColor(it.color, '#111111') + ';font-weight:' + cssWeight(it) + ';font-style:' + (it.italic ? 'italic' : 'normal') +
           (it.smallCaps ? ';font-variant:small-caps' : '')
       });
       d.textContent = it.anchored || it.conv ? it.text.replace(/\s+/g, ' ') : it.text;
@@ -809,11 +822,11 @@
     if (it.type === 'image') {
       d = el('div', { class: 'pdf-item pdf-image' + (sel ? ' sel' : ''), 'data-id': it.id, style: st }, el('img', { src: it.src, alt: '', draggable: 'false' }));
     } else if (it.type === 'highlight') {
-      d = el('div', { class: 'pdf-item pdf-hl' + (sel ? ' sel' : ''), 'data-id': it.id, style: st + 'background:' + it.color });
+      d = el('div', { class: 'pdf-item pdf-hl' + (sel ? ' sel' : ''), 'data-id': it.id, style: st + 'background:' + cssColor(it.color, '#ffffff') });
     } else if (it.type === 'whiteout') {
-      d = el('div', { class: 'pdf-item pdf-white' + (sel ? ' sel' : ''), 'data-id': it.id, style: st + 'background:' + it.color });
+      d = el('div', { class: 'pdf-item pdf-white' + (sel ? ' sel' : ''), 'data-id': it.id, style: st + 'background:' + cssColor(it.color, '#ffffff') });
     } else {
-      d = el('div', { class: 'pdf-item pdf-box' + (sel ? ' sel' : ''), 'data-id': it.id, style: st + 'border:' + px(it.width) + ' solid ' + it.color });
+      d = el('div', { class: 'pdf-item pdf-box' + (sel ? ' sel' : ''), 'data-id': it.id, style: st + 'border:' + px(+it.width || 2) + ' solid ' + cssColor(it.color, '#d93025') });
     }
     if (sel) d.append(el('span', { class: 'pdf-handle', 'data-handle': '1' }));
     return d;
@@ -1059,7 +1072,8 @@
       input.setAttribute('aria-label', f.name);
       input.addEventListener('change', () => {
         const before = snap();
-        S.rec.fields[f.name] = f.kind === 'check' ? input.checked : f.kind === 'radio' ? f.value : input.value;
+        // (defined, not assigned: a field may be named like "__proto__")
+        Object.defineProperty(S.rec.fields, f.name, { value: f.kind === 'check' ? input.checked : f.kind === 'radio' ? f.value : input.value, enumerable: true, writable: true, configurable: true });
         commit(before);
       });
       info.layer.append(input);
@@ -1191,7 +1205,7 @@
     const before = snap();
     const W = cur ? cur.W : 612;
     const H = cur ? cur.H : 792;
-    const entry = { uid: uid(), src: -1, w: W, h: H, rotate: cur ? cur.entry.rotate + (cur.page ? cur.page.rotate : 0) : 0 };
+    const entry = { uid: uid(), src: -1, w: W, h: H, rotate: cur ? (cur.entry.rotate + (cur.page ? cur.page.rotate : 0)) % 360 : 0 };
     entry.rotate %= 360;
     const at = cur ? S.rec.pages.indexOf(cur.entry) + 1 : S.rec.pages.length;
     S.rec.pages.splice(at, 0, entry);
@@ -1433,7 +1447,7 @@
     svg.setAttribute('viewBox', '0 0 ' + info.w + ' ' + info.h);
     svg.setAttribute('preserveAspectRatio', 'none');
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('stroke', st.ink);
+    path.setAttribute('stroke', cssColor(st.ink, '#d93025'));
     path.setAttribute('stroke-width', st.inkWidth);
     svg.append(path);
     info.layer.append(svg);
@@ -1473,7 +1487,7 @@
     renderOverlay(info);
     S.editPrep = null;
     S.editing = id;
-    const node = info.layer.querySelector('.pdf-textbox[data-id="' + id + '"]');
+    const node = info.layer.querySelector('.pdf-textbox[data-id="' + CSS.escape(id) + '"]');
     if (!node) return;
     node.classList.add('editing');
     // the page's own text: the paper shows through, whatever its color
@@ -1510,7 +1524,7 @@
     S.editing = null;
     const it = itemById(id);
     const info = it && S.info.get(it.page);
-    const node = info && info.layer.querySelector('.pdf-textbox[data-id="' + id + '"]');
+    const node = info && info.layer.querySelector('.pdf-textbox[data-id="' + CSS.escape(id) + '"]');
     if (!it || !node) return;
     const before = node.dataset.isNew ? null : S.nodeBefore.get(node) || snap();
     let text = node.innerText.replace(/\r/g, '').replace(/\n$/, '');
@@ -1628,7 +1642,7 @@
     S.rec.items.push(it);
     renderOverlay(info);
     startEditing(it.id);
-    const node = info.layer.querySelector('.pdf-textbox[data-id="' + it.id + '"]');
+    const node = info.layer.querySelector('.pdf-textbox[data-id="' + CSS.escape(it.id) + '"]');
     if (node) { S.nodeBefore.set(node, before); node.dataset.fresh = '1'; }
     matchFont(info, t, it, words);
   }
@@ -1686,11 +1700,11 @@
     it.font = { id: ref.id, weight: ref.weight, style: ref.style };
     it.bold = ref.weight >= 600;
     it.italic = ref.style === 'italic';
-    const cat = NpFonts.CATALOG[ref.id] ? NpFonts.CATALOG[ref.id][1] : 'sans';
+    const cat = NpFonts.inCatalog(ref.id) ? NpFonts.CATALOG[ref.id][1] : 'sans';
     it.family = cat === 'mono' ? 'mono' : cat === 'serif' ? 'serif' : 'sans';
     if (it.scan) it.size = fitSize(words, it, it.heightSize || it.size);
-    it.y = it.base - BASELINE[it.family] * it.size;
-    const node = S.editing === it.id ? info.layer.querySelector('.pdf-textbox[data-id="' + it.id + '"]') : null;
+    it.y = it.base - BASELINE[famOf(it)] * it.size;
+    const node = S.editing === it.id ? info.layer.querySelector('.pdf-textbox[data-id="' + CSS.escape(it.id) + '"]') : null;
     if (node) { applyTextStyle(node, it); node.style.top = px(it.y); } else renderOverlay(info);
     renderStyleBar();
     changed();
@@ -2489,7 +2503,7 @@
         mark();
         info.text = null;
         renderPage(info);
-        const li = document.querySelector('.pdf-thumb[data-uid="' + uidv + '"]');
+        const li = document.querySelector('.pdf-thumb[data-uid="' + CSS.escape(uidv) + '"]');
         if (li) renderThumb(li);
         if (skew) RQ.stats.straightened++;
       }
@@ -2544,7 +2558,7 @@
     info.nativeCount = undefined;
     renderPage(info);
     renderOverlay(info);
-    const li = document.querySelector('.pdf-thumb[data-uid="' + info.entry.uid + '"]');
+    const li = document.querySelector('.pdf-thumb[data-uid="' + CSS.escape(info.entry.uid) + '"]');
     if (li) renderThumb(li);
   }
 
@@ -2932,7 +2946,7 @@
     });
     return out.map((v) => (v.weight === ref.weight && v.style === ref.style ? null : v));
   }
-  const CATALOGW = (id) => (NpFonts.CATALOG[id] && NpFonts.CATALOG[id][2]) || [400, 700];
+  const CATALOGW = (id) => (NpFonts.inCatalog(id) ? NpFonts.CATALOG[id][2] : [400, 700]);
 
   async function convertPage(info) {
     if (!info.page || isConv(info.entry.uid)) return 0;
@@ -3056,7 +3070,7 @@
       const common = [0, 1, 2].map((ch) => median(fgs.map((v) => v[ch])));
       const commonHex = '#' + common.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
       for (const { ref, qs } of byFont.values()) {
-        const cat = ref && NpFonts.CATALOG[ref.id] ? NpFonts.CATALOG[ref.id][1] : 'sans';
+        const cat = ref && NpFonts.inCatalog(ref.id) ? NpFonts.CATALOG[ref.id][1] : 'sans';
         const family = cat === 'mono' ? 'mono' : cat === 'serif' ? 'serif' : 'sans';
         const style = ref ? { family, font: { id: ref.id, weight: ref.weight, style: ref.style }, bold: ref.weight >= 600, italic: ref.style === 'italic' } : { family: 'sans', bold, italic: false };
         for (const q of qs) {
@@ -3084,7 +3098,7 @@
             limit: await lineLimit(info, q.t, ws)
           }, JSON.parse(JSON.stringify(style)));
           it.x = ws[0].x0 - inkOf(ws[0].t, it).lsb;
-          it.y = it.base - BASELINE[it.family] * it.size;
+          it.y = it.base - BASELINE[famOf(it)] * it.size;
           out.push(it);
         }
       }
@@ -3604,12 +3618,12 @@
     const lay0 = convLayout(top);
     const x = g ? g.left : lay0[0] ? lay0[0].x : lineStart(top);
     const lineH = g ? g.pitch : top.size * LINE;
-    const weight = (st) => (st.font ? st.font.weight : st.bold ? 700 : 400);
+    const weight = cssWeight;
     const d = el('div', {
       class: 'pdf-item pdf-textbox pdf-edit' + (g ? ' pdf-para' : ''), 'data-id': it.id,
       style: 'left:' + px(x) + ';top:' + px(top.base - BASELINE[top.family] * top.size - (lineH - top.size * LINE) / 2) +
         (g ? ';width:' + px((g.right - g.left) / f + top.size * 0.2) + ';text-indent:' + px((g.first - g.left) / f) : '') +
-        ';line-height:' + px(lineH) + ';font-size:' + px(top.size) + ';font-family:' + familyCss(top).replace(/"/g, "'") + ';color:' + top.color +
+        ';line-height:' + px(lineH) + ';font-size:' + px(top.size) + ';font-family:' + familyCss(top).replace(/"/g, "'") + ';color:' + cssColor(top.color, '#111111') +
         ';font-weight:' + weight(top) + ';font-style:' + (top.italic ? 'italic' : 'normal') + (top.smallCaps ? ';font-variant:small-caps' : '') +
         (gap ? ';word-spacing:' + px(gap / f - space) : '') + (Math.abs(f - 1) > 0.002 ? ';transform:scaleX(' + f.toFixed(3) + ');transform-origin:0 0' : '')
     });
@@ -3621,7 +3635,7 @@
         const st = r.st;
         const same = familyCss(st) === familyCss(top) && weight(st) === weight(top) && !!st.italic === !!top.italic && l.color === top.color && Math.abs(l.size - top.size) < 0.05;
         d.append(same ? document.createTextNode(r.text) : el('span', {
-          style: 'font-family:' + familyCss(st).replace(/"/g, "'") + ';font-weight:' + weight(st) + ';font-style:' + (st.italic ? 'italic' : 'normal') + ';color:' + l.color +
+          style: 'font-family:' + familyCss(st).replace(/"/g, "'") + ';font-weight:' + weight(st) + ';font-style:' + (st.italic ? 'italic' : 'normal') + ';color:' + cssColor(l.color, '#111111') +
             (Math.abs(l.size - top.size) >= 0.05 ? ';font-size:' + px(l.size) : '')
         }, r.text));
       }
@@ -4204,7 +4218,7 @@
         const info = S.info.get(it.page);
         const wasEditing = S.editing === it.id;
         if (wasEditing) {
-          const node = info.layer.querySelector('[data-id="' + it.id + '"]');
+          const node = info.layer.querySelector('[data-id="' + CSS.escape(it.id) + '"]');
           if (node) { it.text = node.innerText.replace(/\n$/, ''); applyTextStyle(node, it); }
         } else renderOverlay(info);
       }
@@ -4240,7 +4254,7 @@
             // drawn in the page's matched font: switch that font's weight or slant,
             // for the whole line (words set apart in it included)
             if (i.font && typeof NpFonts !== 'undefined') {
-              const ws = (NpFonts.CATALOG[i.font.id] && NpFonts.CATALOG[i.font.id][2]) || [400, 700];
+              const ws = (NpFonts.inCatalog(i.font.id) ? NpFonts.CATALOG[i.font.id][2] : [400, 700]);
               const near = (w) => ws.reduce((a, c) => (Math.abs(c - w) < Math.abs(a - w) ? c : a), ws[0]);
               if (prop === 'bold') i.font = Object.assign({}, i.font, { weight: near(v ? 700 : 400) });
               else i.font = Object.assign({}, i.font, { style: v ? 'italic' : 'normal' });
@@ -4342,7 +4356,7 @@
 
   function node0Before(it) {
     const info = S.info.get(it.page);
-    const node = info && info.layer.querySelector('[data-id="' + it.id + '"]');
+    const node = info && info.layer.querySelector('[data-id="' + CSS.escape(it.id) + '"]');
     return (node && S.nodeBefore.get(node)) || null;
   }
 
@@ -4967,7 +4981,7 @@
   /* ============================================================ export */
 
   function hexRgb(hex) {
-    const h = String(hex || '#000000').replace('#', '');
+    const h = NpRecords.isColor(hex) ? hex.slice(1) : '000000';
     return PDFLib.rgb(parseInt(h.slice(0, 2), 16) / 255, parseInt(h.slice(2, 4), 16) / 255, parseInt(h.slice(4, 6), 16) / 255);
   }
 
@@ -5050,7 +5064,7 @@
         sans: ['Helvetica', 'HelveticaBold', 'HelveticaOblique', 'HelveticaBoldOblique'],
         serif: ['TimesRoman', 'TimesRomanBold', 'TimesRomanItalic', 'TimesRomanBoldItalic'],
         mono: ['Courier', 'CourierBold', 'CourierOblique', 'CourierBoldOblique']
-      }[it.family || 'sans'];
+      }[famOf(it)];
       const n = names[(it.bold ? 1 : 0) + (it.italic ? 2 : 0)];
       if (!fonts[n]) fonts[n] = await base.embedFont(L.StandardFonts[n]);
       return fonts[n];

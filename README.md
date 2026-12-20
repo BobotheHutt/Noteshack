@@ -226,6 +226,7 @@ js/boot.js             sets the theme before the page first draws
 styles.css             all styling: light and dark themes, phone layout, print
 js/app.js              the editor and the rest of the app
 js/store.js            document storage (IndexedDB)
+js/records.js          checks every stored record and setting (one place)
 js/sanitize.js         cleans pasted and opened content
 js/markdown.js         Markdown import and export
 js/docx.js             Word .docx import and export
