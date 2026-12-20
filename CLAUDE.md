@@ -157,6 +157,11 @@ out in the browser, nothing sent:
 
 ## Open work
 
+0. **The December 2026 audit (`AUDIT.md`)**: items 1–6 first (two tabs
+   on one document, failed saves, PDF inherited page attributes, encrypted
+   added PDFs, unchecked backup settings, the translation budget per
+   visitor), then 7–13 and the improvements. Tick them off there as they
+   land.
 1. Later, only if asked: translation with your own key (DeepL, Google…); a
    Buy Me a Coffee link.
 2. Reading a scan in WebKit once found no text (not seen again). A test

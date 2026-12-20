@@ -1,5 +1,49 @@
 # Audits
 
+## December 2026: security, saving, file formats, offline
+
+Four parts, each checked by running the code in Chromium where it could be:
+security, saving and backups, PDF/Word/Markdown, and the PWA and repository.
+Items 1–6 are being fixed first; the rest wait.
+
+### Must fix
+
+| # | Finding | Where |
+|---|---|---|
+| 1 | **Two tabs on one document overwrite each other.** A tab with unsaved edits ignores the other tab's save, and PDFs always do; the last tab to save wins, silently. | `js/app.js` (channel `saved`) |
+| 2 | **Opening another document after a failed save loses the failed one.** `openDoc`, New and Back up carry on, and nothing retries it. | `js/app.js` `saveNow` callers |
+| 3 | **Saving a PDF whose pages inherit MediaBox/Resources from an inner page-tree node** (no edits needed) gives Letter-size pages with no fonts: the pages are re-added under the root. | `js/pdf.js` `exportPdf` |
+| 4 | **Pages added from an encrypted PDF are written still encrypted** (garbage). An owner-password PDF can be edited and only refuses at download. | `js/pdf.js` |
+| 5 | **A backup's document settings are not checked.** `size` etc. go into the exported HTML's `<style>`, so a crafted backup puts a live script in an export; a bad `paper` stops the document opening, on every reload. | `js/app.js` restore, `exportCss` |
+| 6 | **One IP can use up the day's online-translation budget in about 2 minutes** (60 requests a minute; ~117 large CJK requests hold $1). | `worker/index.js`, `tools/worker.py` |
+
+### Should fix
+
+| # | Finding |
+|---|---|
+| 7 | Backups: restore drops scan text (`ocr`) and scan letter shapes (`scanFonts`, ArrayBuffers that JSON writes as `{}`); a large library makes `JSON.stringify` fail with no message; a quota error mid-restore stops with no summary; restore and version history have no tests. |
+| 8 | Offline, `sw.js` can serve the previous release's code: it precaches unversioned URLs (maybe stale at Cloudflare) and matches with `ignoreSearch`. |
+| 9 | Word export: `rowspan` dropped (cells shift); nested "1.1." lists numbered from the wrong parent; RTL written as LTR (no `w:bidi`/`w:rtl`). |
+| 10 | Word import: Strict OOXML opens empty with no error; EMF/WMF/TIFF shown as broken PNGs; no size cap when inflating (zip bomb). |
+| 11 | Markdown: `` `a\*b` `` shows placeholder characters; emphasis applied inside link URLs; export does not escape line-start `#`, `1.`, `>`, `---`, nor `<sup>`/`<sub>`. |
+| 12 | Online translation joins pieces of a paragraph over 2,000 characters with a space (`js/translate.js`, `join(' ')`). |
+| 13 | Backup reminder can wait 7 days, not 3, after a backup (`np.backup.later` not reset); spell check forgets the person's own words after its worker crashes; a database upgrade in another tab leaves this tab failing to save. |
+
+### Improvements
+
+- Accessibility: dialogs have no accessible name and `.dlg-body` is not keyboard-scrollable (axe); `.tb-select` has almost no focus ring; no reduced-motion rule.
+- iPhone Home Screen: no `apple-touch-icon`; the manifest has only the SVG (no PNG 192/512, maskable, `id`, screenshots).
+- The PDF tools work offline only after first use online; `pdf.js` and `translate.js` (~335 KB) load on every start.
+- Workflows: no `permissions:` block, no deploy `concurrency:`, no Playwright browser cache.
+- Clickjacking: `frame-ancestors 'none'` needs a Cloudflare header rule (meta CSP cannot carry it).
+- `app.js` (3,850 lines) could split along its sections; the PDF deep copy, the quota message and the localStorage helpers are each written 2–3 times.
+
+### Checked and fine
+
+The sanitizer (about 30 bypass attempts), the script CSP, how translations
+are put back, the report Worker, workflow inputs, release numbering, locales,
+`npm audit` (0) and licenses.
+
 ## October 2026: Noteshack as released
 
 An audit of the app as it now stands: the word processor, the PDF editor and
