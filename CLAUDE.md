@@ -31,6 +31,15 @@ privacy promises, the file list and the credits; read the part you need.
 
 ## Releasing
 
+**Grouped work (the owner's way, December 2026).** Plans are agreed one at
+a time; building is per fix (its own commit on the work branch, its
+Chromium tests here). Agreed fixes that touch the same area (PDF saving,
+storage) then collect on the work branch and go out together: one Tests
+run for Firefox and WebKit with every affected file, one release number,
+one push to `main`. A fix that protects people's documents may go out on
+its own. While one fix is built, a helper researches the next, so its plan
+is ready.
+
 1. Make the change. Run **only the tests it affects**, here, in Chromium.
 2. Bump the release: `CACHE` in `sw.js`, the `?v=` number on every file in
    `index.html` (same number; `tests/release.spec.mjs` checks), and
