@@ -142,6 +142,12 @@ out in the browser, nothing sent:
 
 ## Rules of this codebase
 
+- **The best design, never a quick fix or band-aid.** Fix the cause, not the
+  place it showed up: find every other way the same problem can happen and
+  close them all. Data comes in through one checked door per kind (settings,
+  backups, imports), so what is stored is always valid and the rest of the
+  code needs no checks of its own; output is built so a bad value cannot do
+  harm even if one gets in. A proposed fix says what else it covers.
 - **Every phrase the app shows is in `locales/{es,fr,de,pt,it}.js`**, keyed by
   the English; the i18n tests fail on any missing, unused, or with different
   `{placeholders}`. Translate so it reads naturally, not word for word.
@@ -198,6 +204,9 @@ out in the browser, nothing sent:
   all". Fine-grained GitHub tokens.
 - **A question is not a go.** Raise it, recommend, wait for "go". Once it is
   given, build and ship without another checkpoint.
+- **The owner agrees the plan before any building.** "We'll address these"
+  is not a go: set out each fix (what changes, what else it covers, how it
+  is tested), one item at a time, and wait.
 - **Ask once.** Do not re-list things already asked or done.
 - **When pushed back on, check before defending.**
 - Keep replies short and plain. End a long one with the actions, split into
