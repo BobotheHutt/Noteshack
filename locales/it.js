@@ -699,5 +699,12 @@ NpI18n.add({
   "The limits are lifted.": "I limiti sono stati tolti.",
   "The author of “{name}” doesn’t allow its pages to be added to other documents.": "L’autore di “{name}” non consente di aggiungere le sue pagine ad altri documenti.",
   "Protected": "Protetto",
-  "What the author of this PDF allows": "Cosa consente l’autore di questo PDF"
+  "What the author of this PDF allows": "Cosa consente l’autore di questo PDF",
+  "Storage is full. Deleting old documents frees space.": "La memoria è piena. Eliminare i documenti vecchi libera spazio.",
+  "Your changes are not saved": "Le modifiche non sono salvate",
+  "Your latest changes to “{title}” could not be saved in this browser: {reason}": "Le ultime modifiche a “{title}” non si sono potute salvare in questo browser: {reason}",
+  "Download a copy to keep them, or try again.": "Scarica una copia per conservarle, oppure riprova.",
+  "Leave them unsaved": "Lasciarle non salvate",
+  "Download a copy": "Scarica una copia",
+  "Try again": "Riprova"
 });

@@ -5967,6 +5967,9 @@
     finishEditing,
     // every scanned page read now; the open document translated in place
     readEverything, translate: translateOpen,
+    // pages read in the background since the last save, marked changed now
+    // (before the app leaves this document, so they are saved with it)
+    flush: () => { if (S.rec && saveSoon) bgChanged(true); },
     // whether every page of the open PDF allows something its author can
     // forbid (copy, print…); if not, says so and offers the owner's password
     permits: (what) => !S.rec || permits(S.rec.pages, what)

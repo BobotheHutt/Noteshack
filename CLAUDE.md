@@ -152,6 +152,14 @@ its limits lift only by opening the original again with its owner
 password. Store a PDF's sources as a new list when one changes: storage
 writes them only then (`js/store.js`).
 
+**A failed save never leaves a document behind** (`leaveCurrent` in
+`js/app.js`, v71; the owner chose the smaller design: one unsaved document
+at most, no background retries). `saveNow` returns whether it worked; every
+way of leaving the open document goes through `leaveCurrent`, which flushes
+the PDF editor's background reading, saves, and on failure asks (Try again,
+Download a copy, Leave them unsaved). A new way of leaving a document must
+go through it too.
+
 Documents live only in the browser (IndexedDB). Safari users get a one-time
 note on adding Noteshack to the Dock or Home Screen (Safari may clear a
 site's data after 7 days without a visit). Everyone gets a note at the
@@ -203,10 +211,10 @@ out in the browser, nothing sent:
 
 ## Open work
 
-0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69) and #4
-   (v70) are done. Next, one at a time with the owner agreeing each plan: 2
-   (failed saves), 6 (translation budget per visitor), 1 (two tabs on one
-   document); then 7–13 and the improvements. Tick them off there as they land.
+0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69), #4 (v70)
+   and #2 (v71) are done. Next, one at a time with the owner agreeing each
+   plan: 6 (translation budget per visitor), 1 (two tabs on one document);
+   then 7–13 and the improvements. Tick them off there as they land.
 1. Later, only if asked: translation with your own key (DeepL, Google…); a
    Buy Me a Coffee link.
 2. Reading a scan in WebKit once found no text (not seen again). A test

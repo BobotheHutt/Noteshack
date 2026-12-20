@@ -23,7 +23,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.20-70';
+  const APP_VERSION = '2026.12.20-71';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -136,6 +136,7 @@
   let current = null;      // the open document record
   let dirty = false;
   let saving = null;
+  let saveFailed = null; // why the last save failed, until one works
   const channel = 'BroadcastChannel' in window ? new BroadcastChannel('notepad-online') : null;
 
   function newDocRecord(html = '', title = '') {
@@ -273,7 +274,7 @@
     if (v !== 'ok') return;
     const pick = (group.querySelector('input:checked') || {}).value || 'auto';
     if (pick === cur) return;
-    await saveNow();
+    if (!(await leaveCurrent())) return;
     NpI18n.setLang(pick);
     location.reload();
   }
@@ -629,11 +630,12 @@
     markDirty();
   }, 400));
 
+  // → whether the open document's changes are stored (true when there were none)
   async function saveNow(reason) {
-    if (!current) return;
+    if (!current) return true;
     scheduleSave.cancel();
     if (saving) await saving;
-    if (!dirty && !reason) return;
+    if (!dirty && !reason) return !saveFailed;
     const doc = current;
     const isPdf = doc.type === 'pdf';
     // A PDF's edits live on the record itself (NpPdf changes it in place).
@@ -656,11 +658,13 @@
           doc.lastVersion = doc.updated;
           await NpStore.putDoc(doc);
         }
+        saveFailed = null;
         if (doc === current) setStatus(savedText(), NpStore.persistent ? 'ok' : 'warn');
         if (channel) channel.postMessage({ type: 'saved', id: doc.id, updated: doc.updated });
         requestPersistence();
       } catch (e) {
         dirty = true;
+        saveFailed = /quota/i.test(String(e && e.name) + e) ? _('Storage is full. Deleting old documents frees space.') : String((e && e.message) || e);
         setStatus(_('Not saved'), 'error');
         toast(/quota/i.test(String(e && e.name) + e) ? _('Storage is full. Download your work, then delete old documents or images.') : _('Could not save: {reason}', { reason: (e && e.message) || e }), 6000);
       }
@@ -670,6 +674,47 @@
     sortDocs();
     renderDocList();
     updateTitle();
+    return !saveFailed;
+  }
+
+  // Before the open document is left (another opened, New, a file opened, a
+  // reload): its changes saved first. When they cannot be, nothing moves on
+  // without asking: a document is never left with changes only in memory.
+  // → whether to go on
+  async function leaveCurrent() {
+    if (!current) return true;
+    // pages a PDF read in the background are part of its changes
+    if (current.type === 'pdf') NpPdf.flush();
+    for (;;) {
+      if (!dirty && !saveFailed) return true;
+      if (await saveNow()) return true;
+      const doc = current;
+      const v = await dialog({
+        title: _('Your changes are not saved'),
+        body: el('div', { class: 'stack' },
+          el('p', { class: 'dlg-text' }, _('Your latest changes to “{title}” could not be saved in this browser: {reason}', { title: displayTitle(doc), reason: saveFailed })),
+          el('p', { class: 'dlg-text' }, _('Download a copy to keep them, or try again.'))),
+        actions: [{ label: _('Leave them unsaved'), value: 'drop', danger: true }, { label: _('Download a copy'), value: 'download' }, { label: _('Try again'), value: 'retry', primary: true }]
+      });
+      if (current !== doc) return false;
+      if (v === 'retry') continue;
+      if (v === 'download') {
+        try {
+          if (doc.type === 'pdf') NpPdf.finishEditing();
+          const out = await makeFile(doc, ownKind(doc));
+          download(out.blob, out.filename);
+        } catch (e) { toast(_('Could not save: {reason}', { reason: e.message || e }), 7000); return false; }
+        continue;
+      }
+      if (v !== 'drop') return false;
+      // the changes let go: the document is as last stored, here too
+      const stored = await NpStore.getDoc(doc.id);
+      if (stored) docs = docs.map((d) => (d === doc ? stored : d));
+      else docs = docs.filter((d) => d !== doc);
+      dirty = false;
+      saveFailed = null;
+      return true;
+    }
   }
 
   let persistAsked = false;
@@ -685,7 +730,7 @@
 
   async function openDoc(id, opts = {}) {
     if (current && current.id === id && !opts.force) return;
-    if (current && dirty) await saveNow();
+    if (!(await leaveCurrent())) return;
     const doc = docs.find((d) => d.id === id) || (await NpStore.getDoc(id));
     if (!doc) return;
     if (!docs.includes(doc)) docs.push(doc);
@@ -783,7 +828,7 @@
     else buf = await file.arrayBuffer();
     const info = await NpPdf.newRecord(buf, name);
     if (!info) { setStatus(savedText(), NpStore.persistent ? 'ok' : 'warn'); return null; }
-    if (current && dirty) await saveNow();
+    if (!(await leaveCurrent())) return null;
     await dropBlankCurrent();
     const doc = Object.assign(newDocRecord('', name), { type: 'pdf', titleAuto: false, sources: [info.stored], pages: info.pages, pageCount: info.pages.length, items: [], fields: {}, text: info.text, origin });
     try { doc.lang = (await NpLang.detect(info.text)) || undefined; } catch (e) { /* found later, from what is read */ }
@@ -826,7 +871,7 @@
   }, true);
 
   async function makeDoc(html, title, opts) {
-    if (current && dirty) await saveNow();
+    if (!(await leaveCurrent())) return null;
     await dropBlankCurrent();
     const doc = newDocRecord(html, title);
     if (opts.settings) doc.settings = NpRecords.pageSettings(Object.assign({}, doc.settings, opts.settings), settings.defaults);
@@ -2582,7 +2627,7 @@
     return Number(m[1]);
   }
   async function reloadForUpdate() {
-    if (dirty) await saveNow();
+    if (!(await leaveCurrent())) return;
     location.reload();
   }
   let updateShown = false;
@@ -3479,9 +3524,11 @@
   }
 
   async function backupAll() {
-    await saveNow();
+    // the open document as it is now, even if storing its changes failed
+    const unsaved = (await saveNow()) ? null : current;
     const all = [];
-    for (const d of await NpStore.allDocs()) {
+    for (const s of await NpStore.allDocs()) {
+      const d = unsaved && s.id === unsaved.id ? unsaved : s;
       if (d.type !== 'pdf') { all.push(d); continue; }
       // the file itself, and fonts made from a scan's letters, as base64
       const scanFonts = d.scanFonts ? Object.fromEntries(Object.entries(d.scanFonts).filter(([, v]) => v instanceof ArrayBuffer).map(([k, v]) => [k, bufToB64(v)])) : undefined;
@@ -3847,7 +3894,8 @@
     // Save before the tab goes away or into the background.
     document.addEventListener('visibilitychange', () => { if (document.hidden && dirty) saveNow(); });
     window.addEventListener('pagehide', () => { if (dirty) saveNow(); });
-    window.addEventListener('beforeunload', (e) => { if (dirty && !NpStore.persistent) { e.preventDefault(); e.returnValue = ''; } });
+    // changes not stored (storage blocked, or a save that failed): the browser asks before the tab goes
+    window.addEventListener('beforeunload', (e) => { if (dirty && (!NpStore.persistent || saveFailed)) { e.preventDefault(); e.returnValue = ''; } });
 
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
       navigator.serviceWorker.register('sw.js').catch(() => {});
