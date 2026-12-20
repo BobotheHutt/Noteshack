@@ -154,7 +154,7 @@ test('each check accepts what the app writes and repairs everything else', async
       textDoc: R.textDoc({ id: 'd1', html: '<p>x</p>', title: 7, type: 'pdf', items: [], settings: {} }).doc,
       noSource: R.pdfDoc({ sources: ['x'], pages: [] }),
       // the checks know the same fonts as the font menu
-      menuFonts: [...document.querySelectorAll('#tb-font option')].map((o) => o.value), knownFonts: R.FONTS
+      menuFonts: [...document.querySelectorAll('#tb-font option')].map((o) => o.value).filter(Boolean), knownFonts: R.FONTS
     };
   });
   expect(r.settingsOk).toEqual({ font: 'times', size: 10.5, lineHeight: 1.15, paper: 'a4', margins: 'narrow', marginsIn: [1, 1.25, 1, 1.25] });

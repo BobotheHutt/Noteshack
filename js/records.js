@@ -34,8 +34,9 @@ const NpRecords = (() => {
   const WIDTHS = [0.5, 1, 1.5, 2, 3, 4, 6, 8, 12];
   const ITEM_TYPES = ['text', 'image', 'highlight', 'whiteout', 'box', 'ink', 'hand'];
   const PDF_STYLE = Object.freeze({ family: 'sans', size: 12, color: '#111111', bold: false, italic: false, ink: '#d93025', inkWidth: 2, box: '#d93025', boxWidth: 2, hl: '#fde047', white: '#ffffff' });
-  const PDF_ONLY = ['type', 'sources', 'pages', 'pageCount', 'items', 'fields', 'ocr', 'scanFonts', 'scanFontsOff', 'readAll', 'origin', 'kind'];
+  const PDF_ONLY = ['type', 'sources', 'pages', 'pageCount', 'items', 'fields', 'ocr', 'scanFonts', 'scanFontsOff', 'readAll', 'origin'];
   const IMAGE_FORMATS = ['jpeg', 'png', 'webp', 'tiff', 'bmp'];
+  const FILE_KINDS = ['docx', 'md', 'html', 'txt', 'pdf', ...IMAGE_FORMATS];
   const APP_DEFAULTS = Object.freeze({ theme: 'system', view: 'page', zoom: 1, sidebar: true, spellcheck: true, smartMd: true, marks: false, voice: '', rate: 1, lastDoc: null });
 
   /* ----- checks ----- */
@@ -168,6 +169,8 @@ const NpRecords = (() => {
     if (!same(d.settings, raw.settings)) fixes++;
     opt(d, 'lang', isLang);
     opt(d, 'langAuto', (v) => v === false);
+    // the kind of file it came from, to save it as again
+    opt(d, 'kind', (v) => FILE_KINDS.includes(v));
   }
 
   // a translation still being checked: the originals of its paragraphs (HTML,
@@ -379,7 +382,6 @@ const NpRecords = (() => {
     opt(d, 'readAll', isBool, false);
     // an image opened as a PDF: what to download it as, and at what resolution
     opt(d, 'origin', (o) => isObj(o) && IMAGE_FORMATS.includes(o.format) && Array.isArray(o.dpi) && o.dpi.every((v) => isNum(v, 1, 2400)));
-    opt(d, 'kind', (v) => v === 'pdf' || IMAGE_FORMATS.includes(v));
     if (d.translation !== undefined) { fixes++; delete d.translation; }
     return { doc: d, dropped, fixed: fixes + dropped };
   }
