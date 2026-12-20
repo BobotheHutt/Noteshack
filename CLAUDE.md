@@ -179,9 +179,8 @@ out in the browser, nothing sent:
 
 ## Open work
 
-0. **The December 2026 audit (`AUDIT.md`)**: #5 is done (v68). Next, one
-   at a time with the owner agreeing each plan: 3 (PDF inherited page
-   attributes), 4 (encrypted PDFs), 2 (failed saves), 6 (translation budget
+0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68) and #3 (v69) are done.
+   Next, one at a time with the owner agreeing each plan: 4 (encrypted PDFs), 2 (failed saves), 6 (translation budget
    per visitor), 1 (two tabs on one document); then 7–13 and the
    improvements. Tick them off there as they land.
 1. Later, only if asked: translation with your own key (DeepL, Google…); a

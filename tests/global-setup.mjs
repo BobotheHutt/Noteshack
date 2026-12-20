@@ -171,5 +171,29 @@ export default async function globalSetup() {
     return files;
   });
   for (const [name, data] of Object.entries(out)) fs.writeFileSync(path.join(FIXTURES, name), Buffer.from(data, 'base64'));
+  fs.writeFileSync(path.join(FIXTURES, 'grouped.pdf'), groupedPdf());
   await browser.close();
+}
+
+// Two pages that set nothing themselves: their size (300 × 500 points), crop
+// box, quarter turn and font all come from the group of pages they are in, as
+// PDF allows (and as some programs write them).
+function groupedPdf() {
+  const text = (t) => `BT /F1 24 Tf 40 400 Td (${t}) Tj ET`;
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 2 >>',
+    '<< /Type /Pages /Parent 2 0 R /Kids [4 0 R 5 0 R] /Count 2 /MediaBox [0 0 300 500] /CropBox [10 10 290 490] /Rotate 90 /Resources << /Font << /F1 8 0 R >> >> >>',
+    '<< /Type /Page /Parent 3 0 R /Contents 6 0 R >>',
+    '<< /Type /Page /Parent 3 0 R /Contents 7 0 R >>',
+    `<< /Length ${text('PageOne').length} >>\nstream\n${text('PageOne')}\nendstream`,
+    `<< /Length ${text('PageTwo').length} >>\nstream\n${text('PageTwo')}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+  ];
+  let out = '%PDF-1.4\n';
+  const offsets = objs.map((o, i) => { const at = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return at; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offsets.map((n) => String(n).padStart(10, '0') + ' 00000 n \n').join('');
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
 }

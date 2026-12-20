@@ -75,3 +75,69 @@ test('pages: rotate, add a blank page', async ({ app: p }) => {
   const doc = await reopen(p, dl, 'pages-out.pdf');
   expect(doc.pages).toBe(3);
 });
+
+// Some PDFs set a page's size, crop box, turn and fonts once, on the group of
+// pages it is in, not on the page itself. Saving puts the pages back in their
+// new order: each keeps what it took from its group.
+test('pages that take their size, turn and fonts from their group keep them when saved', async ({ app: p }) => {
+  // where a page's text sits on it, as a share of its width and height
+  const textAt = async (text) => {
+    const page = await p.locator('.pdf-page').first().boundingBox();
+    await p.click('[data-pdf-tool="edit"]');
+    const t = await p.locator(`.pdf-target[aria-label^="Edit: ${text}"]`).first().boundingBox();
+    await p.click('[data-pdf-tool="select"]');
+    return [(t.x - page.x) / page.width, (t.y - page.y) / page.height];
+  };
+  // where the page's ink is, as shares of its width and height (its text runs sideways here)
+  const inkAt = () => p.evaluate(() => {
+    const c = document.querySelector('.pdf-page canvas');
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
+    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+      if (d[(y * c.width + x) * 4] < 128) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    }
+    return [x0 / c.width, y0 / c.height, x1 / c.width, y1 / c.height];
+  });
+  const shape = async () => { const b = await p.locator('.pdf-page').first().boundingBox(); return b.width / b.height; };
+  await openFile(p, 'grouped.pdf');
+  await expect(p.locator('.pdf-page')).toHaveCount(2);
+  // the crop box (280 × 480 points), turned a quarter: wider than tall
+  const wide = 480 / 280;
+  expect(await shape()).toBeCloseTo(wide, 1);
+  await p.waitForTimeout(500);
+  const before = await inkAt();
+
+  // saved as it is
+  let [dl] = await Promise.all([p.waitForEvent('download'), p.click('.pdf-download')]);
+  let doc = await reopen(p, dl, 'grouped-same.pdf');
+  expect(doc.pages).toBe(2);
+  expect(doc.text).toContain('PageOne');
+  expect(doc.text).toContain('PageTwo');
+  expect(await shape()).toBeCloseTo(wide, 1);
+  await p.waitForTimeout(500);
+  const after = await inkAt();
+  for (let i = 0; i < 4; i++) expect(after[i]).toBeCloseTo(before[i], 2);
+
+  // the second page moved first, the other deleted, and a note added
+  await p.locator('.pdf-thumb').nth(1).locator('[data-icon="up"]').click();
+  await p.locator('.pdf-thumb').nth(1).locator('[data-icon="trash"]').click();
+  const dlg = p.locator('dialog[open]');
+  if (await dlg.count()) await dlg.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(p.locator('.pdf-page')).toHaveCount(1);
+  const bb = await p.locator('.pdf-page').first().boundingBox();
+  await p.click('[data-pdf-tool="text"]');
+  await p.mouse.click(bb.x + bb.width * 0.2, bb.y + bb.height * 0.75);
+  await p.keyboard.type('Added note'); await p.keyboard.press('Escape');
+  const note = await p.locator('.pdf-textbox', { hasText: 'Added note' }).boundingBox();
+  const noteAt = [(note.x - bb.x) / bb.width, (note.y - bb.y) / bb.height];
+  [dl] = await Promise.all([p.waitForEvent('download'), p.click('.pdf-download')]);
+  doc = await reopen(p, dl, 'grouped-changed.pdf');
+  expect(doc.pages).toBe(1);
+  expect(doc.text).toContain('PageTwo');
+  expect(doc.text).not.toContain('PageOne');
+  expect(doc.text).toContain('Added note');
+  expect(await shape()).toBeCloseTo(wide, 1);
+  const saved = await textAt('Added note');
+  expect(saved[0]).toBeCloseTo(noteAt[0], 1);
+  expect(saved[1]).toBeCloseTo(noteAt[1], 1);
+});

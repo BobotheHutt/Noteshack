@@ -4993,6 +4993,21 @@
     return out;
   }
 
+  // A page can take its fonts, size, crop box and turn from the group of
+  // pages it is in (the four attributes PDF lets a page inherit). The pages
+  // are put back in their new order straight under the document's root, away
+  // from those groups: so each first gets its own copy of what it inherits,
+  // as pdf-lib already does for a page it copies in from another file.
+  function ownInherited(page) {
+    const L = PDFLib;
+    for (const k of L.PDFPageLeaf.InheritableEntries) {
+      const key = L.PDFName.of(k);
+      if (page.node.get(key)) continue;
+      const v = page.node.getInheritableAttribute(key);
+      if (v) page.node.set(key, v);
+    }
+  }
+
   async function exportPdf(rec) {
     await loadLibs();
     const L = PDFLib;
@@ -5036,6 +5051,7 @@
         if (!others[entry.src]) others[entry.src] = await L.PDFDocument.load(rec.sources[entry.src], { ignoreEncryption: true, updateMetadata: false });
         [page] = await base.copyPages(others[entry.src], [entry.index]);
       }
+      ownInherited(page);
       final.push({ entry, page, baseRot: entry.src === -1 ? 0 : page.getRotation().angle });
     }
     for (let i = base.getPageCount() - 1; i >= 0; i--) base.removePage(i);
