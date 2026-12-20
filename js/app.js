@@ -147,7 +147,23 @@
   }
 
   function docSettings() {
-    return Object.assign({}, DOC_DEFAULTS, current && current.settings);
+    return cleanSettings(current && current.settings);
+  }
+
+  // A document's page settings with every value checked: they go into styles
+  // (the page, the HTML export), so a backup file can bring nothing else.
+  function cleanSettings(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const num = (v, lo, hi) => (typeof v === 'number' && v >= lo && v <= hi ? v : undefined);
+    const out = {
+      font: FONTS.some((f) => f.key === r.font) ? r.font : DOC_DEFAULTS.font,
+      size: num(r.size, 1, 400) || DOC_DEFAULTS.size,
+      lineHeight: num(r.lineHeight, 0.5, 10) || DOC_DEFAULTS.lineHeight,
+      paper: Object.prototype.hasOwnProperty.call(PAPER, r.paper) ? r.paper : DOC_DEFAULTS.paper,
+      margins: Object.prototype.hasOwnProperty.call(MARGINS, r.margins) ? r.margins : DOC_DEFAULTS.margins
+    };
+    if (Array.isArray(r.marginsIn) && r.marginsIn.length === 4 && r.marginsIn.every((v) => num(v, 0, 20) !== undefined)) out.marginsIn = r.marginsIn.slice();
+    return out;
   }
 
   function serialize() {
@@ -689,7 +705,7 @@
     hideImageFrame();
     stopSpeaking();
     current = doc;
-    current.settings = Object.assign({}, DOC_DEFAULTS, current.settings);
+    current.settings = cleanSettings(current.settings);
     const mobile = matchMedia('(max-width: 899px)').matches;
     document.body.classList.toggle('pdf-mode', doc.type === 'pdf');
     if (doc.type === 'pdf') {
@@ -3533,7 +3549,7 @@
         title: String(raw.title || ''), titleAuto: !!raw.titleAuto || !raw.title,
         html: NpSanitize.html(raw.html), text: String(raw.text || ''), words: +raw.words || 0,
         created: +raw.created || Date.now(), updated: +raw.updated || Date.now(),
-        goal: +raw.goal || 0, settings: Object.assign({}, DOC_DEFAULTS, raw.settings),
+        goal: +raw.goal || 0, settings: cleanSettings(raw.settings),
         lang: NpLang.has(raw.lang) ? raw.lang : undefined, langAuto: raw.langAuto === false ? false : undefined
       });
       await NpStore.putDoc(doc);
