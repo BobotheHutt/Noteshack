@@ -1,5 +1,5 @@
 // A file that will not open says so plainly, and leaves everything as it was.
-import { test, expect, fixture } from './helpers.mjs';
+import { test, expect } from './helpers.mjs';
 
 const broken = [
   ['damaged.pdf', 'application/pdf', '%PDF-1.4\nthis is not really a PDF'],
@@ -19,10 +19,3 @@ for (const [name, mimeType, text] of broken) {
     await expect(p.locator('.doc-item')).toHaveCount(before);
   });
 }
-
-test('a password-protected PDF says what to do', async ({ app: p }) => {
-  await p.setInputFiles('#file-open', fixture('locked.pdf'));
-  const box = p.locator('dialog[open]');
-  await expect(box).toContainText('Couldn’t open “locked.pdf”', { timeout: 30000 });
-  await expect(box).toContainText('password-protected');
-});

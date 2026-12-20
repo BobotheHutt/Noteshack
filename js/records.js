@@ -255,6 +255,8 @@ const NpRecords = (() => {
         break;
       case 'image':
         ok = isBox(it) && typeof it.src === 'string' && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(it.src);
+        // a signature (Sign), not a picture: what the author's marks allow differs
+        opt(it, 'sign', (v) => v === true);
         break;
       case 'highlight':
       case 'whiteout':

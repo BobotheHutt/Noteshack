@@ -8,6 +8,13 @@ Third-party libraries, unmodified:
 - pdf-lib/    pdf-lib 1.17.1, MIT. Writes edited PDFs.
               fontkit.umd.min.js: @pdf-lib/fontkit 1.1.1, MIT. Embeds
               downloaded fonts.
+- qpdf/       @neslinesli93/qpdf-wasm 0.3.1 (ISC, LICENSE-qpdf-wasm): qpdf
+              12.2.0 compiled to WebAssembly, Apache-2.0 (LICENSE-qpdf,
+              NOTICE-qpdf.md), with zlib (LICENSE-zlib) and libjpeg-turbo
+              2.1.1 (LICENSE-libjpeg-turbo.md, README-ijg: this software is
+              based in part on the work of the Independent JPEG Group).
+              Unlocks protected PDFs and protects saved ones again
+              (js/qpdf-worker.js).
 - tesseract/  Tesseract.js 5.1.1 + core 5.1.1 (SIMD, LSTM) + English, Spanish,
               French, German, Portuguese and Italian data (4.0.0_best_int, from
               @tesseract.js-data; Tesseract data is Apache-2.0). Apache-2.0. Reads
@@ -50,8 +57,9 @@ Third-party libraries, unmodified:
 - bidi/       bidi-js 1.1.0 (Jason Johnston), MIT. The Unicode bidirectional
               algorithm: the order of right-to-left and left-to-right text.
 
-Loaded only when needed: PDF tools when a PDF is opened, Tesseract when
-"Read text" is used, opentype.js when a scan's letters are made into a font,
+Loaded only when needed: PDF tools when a PDF is opened, qpdf when a
+protected one is, Tesseract when "Read text" is used, opentype.js when a
+scan's letters are made into a font,
 UTIF.js when a TIFF is opened, the translator when a document is translated,
 HarfBuzz and bidi-js when a PDF with text in other scripts is saved.
 

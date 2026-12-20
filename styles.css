@@ -1203,6 +1203,16 @@ body:not(.pdf-mode) [data-pdf-only], body.pdf-mode [data-doc-only] { display: no
 .tb-label { width: auto; padding: 0 9px 0 7px; gap: 5px; font-size: 13px; font-weight: 550; }
 .tb:disabled { opacity: 0.35; cursor: default; }
 .tb:disabled:hover { background: none; }
+/* a tool the author of a PDF does not allow: greyed, but a click says why */
+.tb.marked-off { opacity: 0.35; }
+.tb.marked-off:hover { background: none; }
+/* the limits a PDF's author set (Protected) */
+.marks-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.marks-list li { display: flex; justify-content: space-between; gap: 16px; color: var(--ink-2); }
+.marks-list li.no strong { color: var(--danger); }
+.marks-list li.ok strong { color: var(--ink-2); font-weight: 500; }
+.dlg-error { color: var(--danger); }
+.dlg-small { font-size: 0.9em; }
 .pdf-style { gap: 4px; top: 12px; bottom: auto; }
 .pdf-style .btn { margin-inline-start: 4px; }
 .pdf-style .tb-select { border: 1px solid var(--line); }

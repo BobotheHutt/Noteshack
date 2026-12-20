@@ -53,9 +53,9 @@
   <meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=69">
-  <script src="js/boot.js?v=69"></script>
-  <script src="js/i18n.js?v=69"></script>
+  <link rel="stylesheet" href="styles.css?v=70">
+  <script src="js/boot.js?v=70"></script>
+  <script src="js/i18n.js?v=70"></script>
   <style id="page-rule"></style>
 </head>
 <body class="view-page">
@@ -316,6 +316,7 @@
       <span class="tb-group" id="pdf-readall-wrap" hidden><label class="tb-toggle" for="pdf-readall"><input type="checkbox" class="switch" id="pdf-readall" role="switch"> Read whole document</label>
       <button type="button" class="tb tb-info" aria-label="What Read whole document does" aria-describedby="pdf-readall-tip"><span translate="no">i</span><span class="tb-tip" id="pdf-readall-tip" role="tooltip"><strong>Off:</strong> a scanned page is read when you click it with Edit text, and only that page. Nothing else is read, so large documents open and stay quick.<br><br><strong>On:</strong> every scanned page is read in the background, several at a time, so the whole document becomes editable, searchable and copyable. A page you click goes first. Turning it off pauses; it carries on where it stopped next time. It works the computer harder while it runs.</span></button></span>
       <button class="tb tb-label" data-pdf="original" hidden aria-pressed="false" title="Show the pages as they were scanned, to check what was read">Original</button>
+      <button class="tb tb-label" data-pdf="marks" data-icon="lock" hidden title="What the author of this PDF allows">Protected</button>
       <span class="grow"></span>
       <button class="tb" data-pdf="zoom-out" data-icon="zoomOut" title="Zoom out" aria-label="Zoom out"></button>
       <span class="pdf-zoom" id="pdf-zoom">100%</span>
@@ -418,22 +419,23 @@
 <input type="file" id="pdf-add-input" accept=".pdf,application/pdf" hidden multiple>
 <input type="file" id="file-backup" accept=".json,application/json" hidden>
 
-<script src="js/icons.js?v=69"></script>
-<script src="js/sanitize.js?v=69"></script>
-<script src="js/markdown.js?v=69"></script>
-<script src="js/zip.js?v=69"></script>
-<script src="js/docx.js?v=69"></script>
-<script src="js/store.js?v=69"></script>
-<script src="js/records.js?v=69"></script>
-<script src="js/fonts.js?v=69"></script>
-<script src="js/lang.js?v=69"></script>
-<script src="js/device.js?v=69"></script>
-<script src="js/spell.js?v=69"></script>
-<script src="js/remote.js?v=69"></script>
-<script src="js/translate.js?v=69"></script>
-<script src="js/shaping.js?v=69"></script>
-<script src="js/pdf.js?v=69"></script>
-<script src="js/images.js?v=69"></script>
-<script src="js/app.js?v=69"></script>
+<script src="js/icons.js?v=70"></script>
+<script src="js/sanitize.js?v=70"></script>
+<script src="js/markdown.js?v=70"></script>
+<script src="js/zip.js?v=70"></script>
+<script src="js/docx.js?v=70"></script>
+<script src="js/store.js?v=70"></script>
+<script src="js/records.js?v=70"></script>
+<script src="js/protect.js?v=70"></script>
+<script src="js/fonts.js?v=70"></script>
+<script src="js/lang.js?v=70"></script>
+<script src="js/device.js?v=70"></script>
+<script src="js/spell.js?v=70"></script>
+<script src="js/remote.js?v=70"></script>
+<script src="js/translate.js?v=70"></script>
+<script src="js/shaping.js?v=70"></script>
+<script src="js/pdf.js?v=70"></script>
+<script src="js/images.js?v=70"></script>
+<script src="js/app.js?v=70"></script>
 </body>
 </html>

@@ -137,6 +137,21 @@ numbers, font ids checked before they become addresses, ids escaped in
 selectors, lookups by own key. Backups carry PDFs' scan text and the fonts
 made from a scan's letters (base64).
 
+**Protected PDFs (`js/protect.js`, `takeIn` in `js/pdf.js`).** Every PDF
+comes in through `takeIn`. qpdf (vendored, `js/qpdf-worker.js`, loaded on
+the first protected one) unlocks it in memory for pdf-lib. A password to
+open it is asked for; the copy kept is unlocked, and Save does not write
+over that file on disk. **Its author's marks are obeyed** (the owner's
+decision, December 2026, for legal safety): a marked PDF is stored as it
+came, the marks hold page by page (a page follows the file it came from;
+print, copy, convert and translate follow the strictest page), what they
+forbid is left out of a save, and every saved file is marked again (the
+strictest of its pages). The owner password lifts them; a file that needed
+a password to open is kept marked with an owner password nobody has, so
+its limits lift only by opening the original again with its owner
+password. Store a PDF's sources as a new list when one changes: storage
+writes them only then (`js/store.js`).
+
 Documents live only in the browser (IndexedDB). Safari users get a one-time
 note on adding Noteshack to the Dock or Home Screen (Safari may clear a
 site's data after 7 days without a visit). Everyone gets a note at the
@@ -188,10 +203,10 @@ out in the browser, nothing sent:
 
 ## Open work
 
-0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68) and #3 (v69) are done.
-   Next, one at a time with the owner agreeing each plan: 4 (encrypted PDFs), 2 (failed saves), 6 (translation budget
-   per visitor), 1 (two tabs on one document); then 7–13 and the
-   improvements. Tick them off there as they land.
+0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69) and #4
+   (v70) are done. Next, one at a time with the owner agreeing each plan: 2
+   (failed saves), 6 (translation budget per visitor), 1 (two tabs on one
+   document); then 7–13 and the improvements. Tick them off there as they land.
 1. Later, only if asked: translation with your own key (DeepL, Google…); a
    Buy Me a Coffee link.
 2. Reading a scan in WebKit once found no text (not seen again). A test

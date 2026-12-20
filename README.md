@@ -67,7 +67,8 @@ What PDF editing cannot do, so nothing surprises you:
 - Redrawing a scanned page needs its fonts. Offline, the page stays as scanned and Edit text changes single words instead; choose Pages → Make this page's text editable when you are back online.
 - Font matching needs an internet connection the first time a font is used. The 31 common fonts come from Noteshack itself; a less common font a PDF names comes from the free Fontsource library through jsDelivr (nothing from your document is sent). Offline, or for a font it cannot find, the closest standard font is used.
 - A scan's font is matched to the closest of the common fonts the app knows. An unusual or custom typeface will be matched to something similar, not identical.
-- Password-protected PDFs cannot be changed.
+- A PDF locked with a password asks for it. Once it is open, Noteshack keeps an unlocked copy on your device, and saves it without the password.
+- A PDF whose author limits what can be done with it (no changes, no printing, no copying…) shows **Protected**, and Noteshack keeps to those limits, page by page: the tools it forbids are greyed out, and every file saved from it carries the same limits. Its owner password lifts them.
 
 **Tools**
 - Find and replace with highlighting, match case, whole words and regex
@@ -140,6 +141,7 @@ with their license texts:
 
 - [PDF.js](https://mozilla.github.io/pdf.js/) (Mozilla), Apache License 2.0
 - [pdf-lib](https://pdf-lib.js.org) and @pdf-lib/fontkit, MIT License
+- [qpdf](https://qpdf.sourceforge.io) (as qpdf-wasm), Apache License 2.0, with zlib (zlib License) and libjpeg-turbo (IJG and BSD licenses); this software is based in part on the work of the Independent JPEG Group
 - [Tesseract.js](https://tesseract.projectnaptha.com), Tesseract OCR and its
   English, Spanish, French, German, Portuguese and Italian data, Apache License 2.0
 - [opentype.js](https://opentype.js.org), MIT License
@@ -227,6 +229,8 @@ styles.css             all styling: light and dark themes, phone layout, print
 js/app.js              the editor and the rest of the app
 js/store.js            document storage (IndexedDB)
 js/records.js          checks every stored record and setting (one place)
+js/protect.js          protected PDFs: passwords and their authors' limits
+js/qpdf-worker.js      runs qpdf, which unlocks and re-locks them
 js/sanitize.js         cleans pasted and opened content
 js/markdown.js         Markdown import and export
 js/docx.js             Word .docx import and export

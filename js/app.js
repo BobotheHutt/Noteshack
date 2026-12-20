@@ -23,7 +23,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.20-69';
+  const APP_VERSION = '2026.12.20-70';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -293,6 +293,8 @@
 
   async function translateDialog() {
     if (!current) return;
+    // a PDF's text is read out to translate it: its author's marks must allow copying
+    if (pdfMode() && !NpPdf.permits('copy')) return;
     if (dirty) await saveNow();
     const src = current;
     let from = docLang(src);
@@ -767,6 +769,10 @@
     return doc;
   }
 
+  // PDFs opened with their password: Save does not write over their file
+  // (it keeps its lock on disk), and puts a copy in Downloads instead
+  const lockedFiles = new WeakSet();
+
   // A PDF, or an image opened as one (see images.js): origin then says what
   // kind of image it was, to download it as again.
   async function createPdfDoc(file, name, image) {
@@ -775,12 +781,15 @@
     let origin;
     if (image) ({ bytes: buf, origin } = await NpImages.toPdf(file));
     else buf = await file.arrayBuffer();
-    const info = await NpPdf.newRecord(buf);
+    const info = await NpPdf.newRecord(buf, name);
+    if (!info) { setStatus(savedText(), NpStore.persistent ? 'ok' : 'warn'); return null; }
     if (current && dirty) await saveNow();
     await dropBlankCurrent();
-    const doc = Object.assign(newDocRecord('', name), { type: 'pdf', titleAuto: false, sources: [buf], pages: info.pages, pageCount: info.pages.length, items: [], fields: {}, text: info.text, origin });
+    const doc = Object.assign(newDocRecord('', name), { type: 'pdf', titleAuto: false, sources: [info.stored], pages: info.pages, pageCount: info.pages.length, items: [], fields: {}, text: info.text, origin });
     try { doc.lang = (await NpLang.detect(info.text)) || undefined; } catch (e) { /* found later, from what is read */ }
-    return addRecord(doc);
+    const added = await addRecord(doc);
+    if (added && info.locked) lockedFiles.add(added);
+    return added;
   }
 
   // Documents are made one at a time: two at once would each find the other's
@@ -1844,6 +1853,7 @@
   // your changes), drawn here; printing goes from the preview straight to
   // the printer, with no other tab to wait for.
   async function printPdf() {
+    if (!NpPdf.permits('print')) return;
     NpPdf.finishEditing();
     const rec = current;
     const list = el('div', { class: 'print-pages' }, el('p', { class: 'print-wait' }, _('Making the PDF…')));
@@ -3238,6 +3248,8 @@
   async function writeOut(kind, handle, exporting) {
     const doc = current;
     if (doc.type === 'pdf') NpPdf.finishEditing();
+    // a PDF's words or pictures as another kind of file: its author's marks must allow copying
+    if (doc.type === 'pdf' && kind !== 'pdf' && !NpPdf.permits('copy')) return;
     await saveNow('Saved by you');
     const info = kindInfo(kind);
     setStatus(_('Saving the file…'), 'pending');
@@ -3383,9 +3395,11 @@
         const kind = kindOfFile(file);
         let html;
         let doc = null;
-        if (ext === 'pdf' || file.type === 'application/pdf') doc = await createPdfDoc(file, name);
+        const asPdf = ext === 'pdf' || file.type === 'application/pdf';
+        if (asPdf) doc = await createPdfDoc(file, name);
         else if (NpImages.formatOf(file)) doc = await createPdfDoc(file, name, true);
-        if (doc) { await linkFile(doc, handles[i], kind); last = doc; continue; }
+        if (doc) { await linkFile(doc, lockedFiles.has(doc) ? null : handles[i], kind); last = doc; continue; }
+        if (asPdf) continue; // its password was not given
         let opened = {};
         if (ext === 'docx') {
           const word = await NpDocx.import(await file.arrayBuffer());
@@ -3413,14 +3427,11 @@
   // underneath for anyone who reports it.
   async function openFailed(name, e) {
     setStatus(savedText(), NpStore.persistent ? 'ok' : 'warn');
-    const locked = e && e.name === 'PasswordException';
-    const why = locked
-      ? _('It is password-protected. Remove the password in another app (open it there, and save or print it without one), then open it here again.')
-      : _('The file may be damaged or incomplete, or saved in a way Noteshack cannot read. If it opens in another program, saving a fresh copy from there often helps.');
+    const why = _('The file may be damaged or incomplete, or saved in a way Noteshack cannot read. If it opens in another program, saving a fresh copy from there often helps.');
     await dialog({
       title: _('Couldn’t open “{name}”', { name }),
       body: el('div', { class: 'stack' }, el('p', { class: 'dlg-text' }, why),
-        locked ? null : el('p', { class: 'muted open-detail' }, _('Details: {detail}', { detail: (e && e.message) || e }))),
+        el('p', { class: 'muted open-detail' }, _('Details: {detail}', { detail: (e && e.message) || e }))),
       actions: [{ label: _('OK'), value: 'ok', primary: true }]
     });
   }

@@ -3,6 +3,7 @@
 // page sideways), so the tests never need a real person's document.
 import { chromium } from '@playwright/test';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -173,6 +174,34 @@ export default async function globalSetup() {
   for (const [name, data] of Object.entries(out)) fs.writeFileSync(path.join(FIXTURES, name), Buffer.from(data, 'base64'));
   fs.writeFileSync(path.join(FIXTURES, 'grouped.pdf'), groupedPdf());
   await browser.close();
+  await protectedPdfs();
+}
+
+// Protected copies of the letter and the form, made with the qpdf Noteshack
+// itself uses (vendor/qpdf): their authors' marks, and passwords to open them.
+// The password to open is "secret"; the owner's is "ownerpw".
+async function protectedPdfs() {
+  const createModule = createRequire(import.meta.url)(path.join(ROOT, 'vendor/qpdf/qpdf.js'));
+  const q = await createModule({ locateFile: () => path.join(ROOT, 'vendor/qpdf/qpdf.wasm') });
+  const NONE = ['--print=none', '--extract=n', '--assemble=n', '--form=n', '--annotate=n', '--modify-other=n'];
+  const make = (from, to, user, rules) => {
+    q.FS.writeFile('/in.pdf', fs.readFileSync(path.join(FIXTURES, from)));
+    const code = q.callMain(['--encrypt', '--user-password=' + user, '--owner-password=ownerpw', '--bits=256', ...rules, '--', '/in.pdf', '/out.pdf']);
+    if (code !== 0) throw new Error('qpdf could not make ' + to);
+    fs.writeFileSync(path.join(FIXTURES, to), q.FS.readFile('/out.pdf'));
+  };
+  // opens freely; its author allows nothing
+  make('letter.pdf', 'marked.pdf', '', NONE);
+  // opens freely; only filling in the form, and printing at low resolution
+  make('form.pdf', 'marked-form.pdf', '', ['--print=low', '--extract=n', '--assemble=n', '--form=y', '--annotate=n', '--modify-other=n']);
+  // locked to open, nothing restricted
+  make('letter.pdf', 'locked-letter.pdf', 'secret', []);
+  // locked to open; no copying, printing or arranging pages
+  make('letter.pdf', 'locked-marked.pdf', 'secret', ['--print=none', '--extract=n', '--assemble=n']);
+  // opens freely; no copying or changing its content (pages may be arranged)
+  make('memo.pdf', 'marked-copy.pdf', '', ['--extract=n', '--modify-other=n']);
+  // encrypted, but opens freely and restricts nothing
+  make('letter.pdf', 'open-encrypted.pdf', '', []);
 }
 
 // Two pages that set nothing themselves: their size (300 × 500 points), crop

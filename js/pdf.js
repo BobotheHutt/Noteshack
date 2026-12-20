@@ -86,6 +86,7 @@
     scale: 1,
     fit: true,
     tool: 'select',
+    prot: [], // per source of the open document: { plain, marks } (takeIn)
     sel: null,
     editing: null,
     undo: [],
@@ -162,10 +163,11 @@
     return doc;
   }
 
-  async function loadPdfJs(buffer) {
+  async function loadPdfJs(buffer, password) {
     return oneAtATime(await pdfjsLib.getDocument({
       worker: sharedWorker(),
       data: new Uint8Array(buffer.slice(0)), // PDF.js takes ownership of what it is given
+      password: password || undefined,
       isEvalSupported: false,                 // no code generated from a PDF's contents
       enableXfa: false,
       // full addresses: the worker would read a relative one from its own folder
@@ -178,6 +180,167 @@
   }
   // a document from loadPdfJs, finished with (its worker and memory freed)
   const closePdf = (doc) => { try { doc.loadingTask.destroy(); } catch (e) { /* ignore */ } };
+
+  /* ============================================================ protected PDFs */
+
+  // Every PDF comes in through takeIn: opened as a file, added as pages, or
+  // opened from storage or a backup (js/protect.js says what is kept). The
+  // stored bytes → { plain, marks }: plain is the file unlocked, for pdf-lib
+  // (the same bytes when it was not protected); marks are its author's.
+  const taken = new WeakMap();
+
+  // → { stored, plain, marks, doc, locked } (doc: PDF.js's, of stored;
+  // locked: a password was typed to open it), or null when the password
+  // asked for was not given
+  async function takeIn(buffer, name) {
+    let doc = null;
+    let password = null;
+    for (;;) {
+      try { doc = await loadPdfJs(buffer, password); break; }
+      catch (e) {
+        if (!e || e.name !== 'PasswordException') throw e;
+        password = await askPassword(name, password !== null);
+        if (password === null) return null;
+      }
+    }
+    // not encrypted (PDF.js reads no permissions then): nothing to do
+    if (password === null && !(await doc.getPermissions())) {
+      taken.set(buffer, { plain: buffer, marks: null });
+      return { stored: buffer, plain: buffer, marks: null, doc };
+    }
+    const u = await NpProtect.unlock(buffer, password);
+    if (u.wrong) throw new Error(_('This PDF could not be unlocked.'));
+    let stored = buffer;
+    let plain = u.plain || buffer;
+    // nothing restricted (or the owner's password given): kept unlocked;
+    // marks and a password typed to open it: kept marked, without the password
+    if (!u.marks) stored = plain;
+    else if (password !== null) stored = await NpProtect.lock(plain, u.marks);
+    if (stored !== buffer) { closePdf(doc); doc = await loadPdfJs(stored); }
+    taken.set(stored, { plain, marks: u.marks });
+    return { stored, plain, marks: u.marks, doc, locked: password !== null };
+  }
+
+  // a stored PDF's unlocked bytes and marks (taken in when not yet)
+  async function prepared(buffer) {
+    if (!taken.has(buffer)) {
+      const t = await takeIn(buffer, '');
+      if (!t) throw new Error(_('This PDF needs its password to open.'));
+      closePdf(t.doc);
+      if (t.stored !== buffer) taken.set(buffer, { plain: t.plain, marks: t.marks });
+    }
+    return taken.get(buffer);
+  }
+
+  // The password to open a PDF, or null (Cancel)
+  async function askPassword(name, wrong) {
+    const input = el('input', { type: 'password', class: 'input', autocomplete: 'off', spellcheck: 'false' });
+    const body = el('div', { class: 'stack' },
+      el('p', { class: 'dlg-text' }, name ? _('“{name}” is locked with a password.', { name }) : _('This PDF is locked with a password.')),
+      wrong ? el('p', { class: 'dlg-text dlg-error', role: 'alert' }, _('That password is not right. Try again.')) : null,
+      el('label', { class: 'field' }, el('span', {}, _('Password')), input),
+      el('p', { class: 'dlg-text dlg-small' }, _('Once it is open, Noteshack keeps an unlocked copy on this device.')));
+    const v = await api.dialog({ title: _('Open a locked PDF'), body, actions: [{ label: _('Cancel'), value: '' }, { label: _('Open'), value: 'ok', primary: true }], initial: 'input' });
+    return v === 'ok' ? input.value : null;
+  }
+
+  // What the author's marks govern, as the person sees it
+  const MARK_LABELS = () => ({
+    modify: _('Changing its content'),
+    annotate: _('Adding text, highlights, drawings and signatures'),
+    form: _('Filling in its form'),
+    assemble: _('Moving, turning, adding and deleting pages'),
+    copy: _('Copying its text, converting it and translating it'),
+    print: _('Printing')
+  });
+  const MARK_STOPS = () => ({
+    modify: _('The author of this PDF doesn’t allow changes to it.'),
+    annotate: _('The author of this PDF doesn’t allow adding text, highlights, drawings or signatures to it.'),
+    form: _('The author of this PDF doesn’t allow its form to be filled in.'),
+    assemble: _('The author of this PDF doesn’t allow its pages to be moved, turned, added or deleted.'),
+    copy: _('The author of this PDF doesn’t allow its text to be copied, converted or translated.'),
+    print: _('The author of this PDF doesn’t allow printing it.')
+  });
+
+  // marks of the open document's pages, by page (blank pages have none)
+  const marksOf = (entry) => (entry && entry.src >= 0 && S.prot[entry.src] ? S.prot[entry.src].marks : null);
+  const pageAllows = (entry, what) => NpProtect.allows(marksOf(entry), what);
+  const allAllow = (what) => !S.rec || S.rec.pages.every((p) => pageAllows(p, what));
+  const anyMarks = () => !!S.rec && S.rec.pages.some((p) => marksOf(p));
+
+  // The mark an item falls under: changes to the PDF's own content, or
+  // things added on top of it
+  function itemMark(it) {
+    if (it.cover || it.anchored || it.conv || it.type === 'whiteout' || it.type === 'hand') return 'modify';
+    if (it.type === 'image') return it.sign ? 'annotate' : 'modify';
+    return 'annotate';
+  }
+
+  // the mark a tool (or the Image and Sign buttons) falls under; Select: none
+  const toolMark = (t) => (t === 'select' ? null : t === 'edit' || t === 'whiteout' || t === 'image' ? 'modify' : 'annotate');
+  // a tool that no page of the open document allows
+  const toolOff = (t) => !!toolMark(t) && anyMarks() && !S.rec.pages.some((p) => pageAllows(p, toolMark(t)));
+
+  // whether pages (entries) allow something; if not, says so and offers the
+  // owner's password
+  function permits(entries, what) {
+    if (entries.every((p) => pageAllows(p, what))) return true;
+    marksDialog(what);
+    return false;
+  }
+
+  // What the author allows here, and the owner's password to lift it
+  async function marksDialog(stopped, wrong) {
+    if (!S.rec) return;
+    const rec = S.rec;
+    const labels = MARK_LABELS();
+    const input = el('input', { type: 'password', class: 'input', autocomplete: 'off', spellcheck: 'false' });
+    const list = el('ul', { class: 'marks-list' }, Object.entries(labels).map(([k, label]) => {
+      const ok = allAllow(k);
+      return el('li', { class: ok ? 'ok' : 'no' }, el('span', {}, label), el('strong', {}, ok ? _('Allowed') : _('Not allowed')));
+    }));
+    const mixed = rec.pages.some((p) => !marksOf(p));
+    const body = el('div', { class: 'stack' },
+      stopped ? el('p', { class: 'dlg-text', role: 'alert' }, MARK_STOPS()[stopped]) : null,
+      el('p', { class: 'dlg-text' }, mixed ? _('Some pages of this PDF come from a file whose author limits what can be done with it. On those pages:') : _('The author of this PDF limits what can be done with it:')),
+      list,
+      // a PDF that needed a password to open is kept marked again with an
+      // owner password nobody has: its own owner password works on the file
+      wrong ? el('p', { class: 'dlg-text dlg-error', role: 'alert' }, _('That is not this PDF’s owner password. If it needed a password to open, open the original file again and type the owner password there.')) : null,
+      el('label', { class: 'field' }, el('span', {}, _('If you have its owner password, enter it to lift these limits.')), input));
+    const v = await api.dialog({ title: _('Protected by its author'), body, actions: [{ label: _('Close'), value: '' }, { label: _('Lift limits'), value: 'ok', primary: true }], initial: stopped ? null : 'input' });
+    if (v !== 'ok' || !input.value || S.rec !== rec) return;
+    // the owner's password lifts the marks of every file it opens
+    let lifted = 0;
+    const sources = rec.sources.slice();
+    for (let i = 0; i < sources.length; i++) {
+      if (!S.prot[i] || !S.prot[i].marks) continue;
+      const u = await NpProtect.unlock(sources[i], input.value);
+      if (u.wrong || !u.owner || !u.plain) continue;
+      sources[i] = u.plain;
+      taken.set(u.plain, { plain: u.plain, marks: null });
+      lifted++;
+    }
+    if (S.rec !== rec) return;
+    if (!lifted) { marksDialog(null, true); return; }
+    // a new list, so storage writes the files again (js/store.js)
+    rec.sources = sources;
+    await api.saveNow();
+    await open(rec);
+    api.toast(_('The limits are lifted.'));
+  }
+
+  // the toolbar: tools no page allows are greyed out; "Protected" opens the marks
+  function showMarks() {
+    const any = anyMarks();
+    const b = $('#pdf-toolbar [data-pdf="marks"]');
+    if (b) b.hidden = !any;
+    for (const t of document.querySelectorAll('#pdf-toolbar [data-pdf-tool], #pdf-toolbar [data-pdf="image"], #pdf-toolbar [data-pdf="sign"]')) {
+      const off = toolOff(t.dataset.pdfTool || t.dataset.pdf);
+      t.classList.toggle('marked-off', off);
+      t.setAttribute('aria-disabled', off ? 'true' : 'false');
+    }
+  }
 
   /* ============================================================ geometry */
 
@@ -345,18 +508,30 @@
     S.fit = true;
     const stage = $('#pdf-pages');
     stage.replaceChildren(el('div', { class: 'pdf-msg' }, _('Opening PDF…')));
+    let resaved = false;
     try {
       await loadLibs();
       S.docs = [];
-      for (const buf of rec.sources) S.docs.push(await loadPdfJs(buf));
+      S.prot = [];
+      // each file taken in (protected ones unlocked in memory; one kept by an
+      // older version that needs no keeping locked is stored unlocked now)
+      const sources = rec.sources.slice();
+      for (let i = 0; i < sources.length; i++) {
+        const t = await takeIn(sources[i], rec.title || '');
+        if (S.rec !== rec) { if (t) closePdf(t.doc); return; }
+        if (!t) { stage.replaceChildren(el('div', { class: 'pdf-msg' }, _('This PDF needs its password to open.'))); return; }
+        if (t.stored !== sources[i]) { sources[i] = t.stored; resaved = true; }
+        S.docs.push(t.doc);
+        S.prot.push({ plain: t.plain, marks: t.marks });
+      }
+      // a new list, so storage writes the files again (js/store.js)
+      if (resaved) rec.sources = sources;
     } catch (e) {
-      const pw = e && e.name === 'PasswordException';
-      stage.replaceChildren(el('div', { class: 'pdf-msg' }, pw
-        ? _('This PDF is password-protected. Remove the password in another app, then open it again.')
-        : _('This PDF could not be opened: {reason}', { reason: e.message || e })));
+      stage.replaceChildren(el('div', { class: 'pdf-msg' }, _('This PDF could not be opened: {reason}', { reason: e.message || e })));
       return;
     }
     if (S.rec !== rec) return;
+    if (resaved) api.changed();
     // checked as a whole now that each file's page count is known (js/records.js):
     // stored by an older version, or restored from a backup
     const checked = NpRecords.pdfDoc(rec, { style: S.style, pageCounts: S.docs.map((d) => d.numPages) });
@@ -400,6 +575,9 @@
   }
 
   function close() {
+    S.prot = [];
+    const mb = $('#pdf-toolbar [data-pdf="marks"]');
+    if (mb) mb.hidden = true;
     // stop reading pages of the document being closed (its work so far is saved)
     if (S.rec && saveSoon) { clearTimeout(saveSoon); saveSoon = 0; api.changed(); }
     RQ.gen++;
@@ -430,7 +608,7 @@
   async function loadForms() {
     S.fields = [];
     try {
-      const doc = await PDFLib.PDFDocument.load(S.rec.sources[0], { updateMetadata: false });
+      const doc = await PDFLib.PDFDocument.load(S.prot[0].plain, { updateMetadata: false });
       const form = doc.getForm();
       const pages = doc.getPages();
       const refPage = new Map();
@@ -490,6 +668,7 @@
   async function build() {
     const rec = S.rec;
     if (!rec) return;
+    showMarks();
     if (S.observer) S.observer.disconnect();
     S.info.clear();
     const pagesEl = $('#pdf-pages');
@@ -1070,6 +1249,11 @@
         input = el('select', { class: 'pdf-field', style }, el('option', { value: '' }, ''), f.options.map((o) => el('option', { value: o, selected: o === val }, o)));
       }
       input.setAttribute('aria-label', f.name);
+      // a form the author does not let be filled in: shown, not editable
+      if (!pageAllows(info.entry, 'form')) {
+        input.disabled = true;
+        input.title = MARK_STOPS().form;
+      }
       input.addEventListener('change', () => {
         const before = snap();
         // (defined, not assigned: a field may be named like "__proto__")
@@ -1163,6 +1347,7 @@
   }
 
   async function rotatePage(uidv, dir) {
+    if (!permits(S.rec.pages.filter((p) => p.uid === uidv), 'assemble')) return;
     if (S.rec.items.some((i) => i.page === uidv && (i.anchored || i.conv || i.type === 'hand'))) {
       api.toast(_('This page has text edits tied to its original lines. Rotate it before editing text, or undo the edits first.'), 6000);
       return;
@@ -1182,6 +1367,7 @@
     const i = S.rec.pages.findIndex((p) => p.uid === uidv);
     const j = i + dir;
     if (i < 0 || j < 0 || j >= S.rec.pages.length) return;
+    if (!permits([S.rec.pages[i], S.rec.pages[j]], 'assemble')) return;
     const before = snap();
     const pages = S.rec.pages;
     [pages[i], pages[j]] = [pages[j], pages[i]];
@@ -1192,6 +1378,7 @@
 
   async function deletePage(uidv) {
     if (S.rec.pages.length <= 1) { api.toast(_('A PDF needs at least one page.')); return; }
+    if (!permits(S.rec.pages.filter((p) => p.uid === uidv), 'assemble')) return;
     const before = snap();
     S.rec.pages = S.rec.pages.filter((p) => p.uid !== uidv);
     S.rec.items = S.rec.items.filter((i) => i.page !== uidv);
@@ -1201,6 +1388,7 @@
   }
 
   async function insertBlank() {
+    if (!permits(S.rec.pages, 'assemble')) return;
     const cur = currentPage();
     const before = snap();
     const W = cur ? cur.W : 612;
@@ -1215,12 +1403,24 @@
   }
 
   async function addPagesFrom(file) {
-    const buf = await file.arrayBuffer();
-    let doc;
-    try { doc = await loadPdfJs(buf); } catch (e) { api.toast(_('“{name}” could not be opened as a PDF.', { name: file.name })); return; }
+    // added pages change the document's arrangement, and come from a file's
+    // own arrangement: both must allow it
+    if (!permits(S.rec.pages, 'assemble')) return;
+    const rec = S.rec;
+    let t;
+    try { t = await takeIn(await file.arrayBuffer(), file.name); } catch (e) { api.toast(_('“{name}” could not be opened as a PDF.', { name: file.name })); return; }
+    if (!t) return;
+    if (S.rec !== rec) { closePdf(t.doc); return; }
+    if (!NpProtect.allows(t.marks, 'assemble')) {
+      closePdf(t.doc);
+      api.toast(_('The author of “{name}” doesn’t allow its pages to be added to other documents.', { name: file.name }), 6000);
+      return;
+    }
+    const doc = t.doc;
     const before = snap();
-    S.rec.sources.push(buf);
+    S.rec.sources.push(t.stored);
     S.docs.push(doc);
+    S.prot.push({ plain: t.plain, marks: t.marks });
     const src = S.rec.sources.length - 1;
     const cur = currentPage();
     let at = cur ? S.rec.pages.indexOf(cur.entry) + 1 : S.rec.pages.length;
@@ -1235,6 +1435,11 @@
   /* ============================================================ tools */
 
   function setTool(t) {
+    // a tool no page of this document allows: say why, keep the one in hand
+    if (toolOff(t)) {
+      if (t !== S.tool) { marksDialog(toolMark(t)); return; }
+      t = 'select';
+    }
     if (S.editing) finishEditing();
     S.tool = t;
     for (const b of document.querySelectorAll('#pdf-toolbar [data-pdf-tool]')) {
@@ -1273,6 +1478,7 @@
     if (part) {
       e.preventDefault();
       const it = itemById(part.dataset.hand);
+      if (!permits([info.entry], 'modify')) return;
       const q = it && it.parts && it.parts[+part.dataset.part];
       if (q) { const before = snap(); q.keep = !q.keep; commit(before); renderOverlay(info); }
       return;
@@ -1294,6 +1500,10 @@
     const itemNode = e.target.closest('[data-id]');
     const item = itemNode ? itemById(itemNode.getAttribute('data-id')) : null;
     const t = S.tool;
+    // the author's marks, page by page: what the click would do
+    const need = t === 'select' ? (item ? itemMark(item) : null)
+      : t === 'edit' ? (item && item.type === 'text' ? itemMark(item) : 'modify') : toolMark(t);
+    if (need && !permits([info.entry], need)) { e.preventDefault(); return; }
 
     if (t === 'select') {
       if (!item) { if (S.sel) select(null); return; }
@@ -1481,6 +1691,7 @@
     const it = itemById(id);
     if (!it) return;
     const info = S.info.get(it.page);
+    if (info && !permits([info.entry], itemMark(it))) return;
     S.sel = id;
     S.editing = null;
     S.editPrep = it.anchored || it.conv ? id : null;
@@ -1608,6 +1819,7 @@
   // edit remembers the original words, so only the words you change are
   // erased and redrawn.
   async function editOriginal(info, key) {
+    if (!permits([info.entry], 'modify')) return;
     const t = (await textItems(info)).find((x) => x.key === key);
     if (!t) return;
     const before = snap();
@@ -1803,6 +2015,7 @@
   async function placeImage(src, opts = {}) {
     const info = currentPage();
     if (!info) return;
+    if (!permits([info.entry], opts.signature ? 'annotate' : 'modify')) return;
     src = await toEmbeddable(src);
     const img = await loadImg(src);
     const ratio = img.naturalHeight / img.naturalWidth;
@@ -1814,6 +2027,7 @@
     const midY = clamp(((sc.top + sc.height / 2) - pr.top) / S.scale, h / 2, info.h - h / 2);
     const before = snap();
     const it = { id: uid(), type: 'image', page: info.entry.uid, x: (info.w - w) / 2, y: midY - h / 2, w, h, src };
+    if (opts.signature) it.sign = true;
     S.rec.items.push(it);
     setTool('select');
     S.sel = it.id;
@@ -1823,6 +2037,8 @@
   }
 
   function pickImage() {
+    const cur = currentPage();
+    if (cur && !permits([cur.entry], 'modify')) return;
     const input = $('#pdf-image-input');
     input.onchange = async () => {
       const f = input.files[0];
@@ -1837,6 +2053,8 @@
   }
 
   async function signature() {
+    const cur = currentPage();
+    if (cur && !permits([cur.entry], 'annotate')) return;
     let saved = null;
     try { saved = localStorage.getItem('np.signature'); } catch (e) { /* ignore */ }
     const canvas = el('canvas', { class: 'sig-pad', width: 900, height: 300 });
@@ -2705,6 +2923,7 @@
   async function copyPageText() {
     const info = currentPage();
     if (!info) return;
+    if (!permits([info.entry], 'copy')) return;
     const edited = new Map(S.rec.items.filter((i) => i.conv && i.page === info.entry.uid).map((i) => [i.origKey, i.text]));
     const items = (await textItems(info)).map((t) => (edited.has(t.key) ? Object.assign({}, t, { str: edited.get(t.key) }) : t)).filter((t) => t.str);
     if (!items.length) { api.toast(_('This page has no text to copy. If it is a scan, click it with Edit text first to read it.')); return; }
@@ -3113,6 +3332,7 @@
   async function convertCurrent() {
     const info = currentPage();
     if (!info || !S.rec) return;
+    if (!permits([info.entry], 'modify')) return;
     if (isConv(info.entry.uid)) { api.toast(_('This page’s text is already editable. Click a line with Edit text to change it.')); return; }
     const ocr = S.rec.ocr && S.rec.ocr[info.entry.uid];
     if (!ocrFits(ocr, info.entry, info.rot)) { await clickRead(info, -1, -1); return; }
@@ -3131,6 +3351,7 @@
   function unconvertCurrent() {
     const info = currentPage();
     if (!info || !isConv(info.entry.uid)) { api.toast(_('This page is shown as it was scanned already.')); return; }
+    if (!permits([info.entry], 'modify')) return;
     const before = snap();
     S.rec.items = S.rec.items.filter((i) => !(i.page === info.entry.uid && (i.conv || i.type === 'hand')));
     S.sel = null;
@@ -3287,7 +3508,10 @@
       b.addEventListener('click', () => { closeWordMenu(); fn(); });
       return b;
     };
-    const copy = async (text) => { try { await navigator.clipboard.writeText(text); } catch (err) { api.toast(_('Your browser blocked copying.')); } };
+    const copy = async (text) => {
+      if (!permits([info.entry], 'copy')) return;
+      try { await navigator.clipboard.writeText(text); } catch (err) { api.toast(_('Your browser blocked copying.')); }
+    };
     const cv = el('canvas', { class: 'pdf-menu-scan' });
     const k = 3;
     const pad = 2;
@@ -4343,6 +4567,8 @@
   function deleteSelected() {
     const it = S.sel && itemById(S.sel);
     if (!it) return;
+    const pg = S.info.get(it.page);
+    if (pg && !permits([pg.entry], itemMark(it))) return;
     const before = node0Before(it) || snap();
     S.editing = null;
     if (it.conv) it.text = '';
@@ -5011,12 +5237,12 @@
   async function exportPdf(rec) {
     await loadLibs();
     const L = PDFLib;
-    let base;
-    try { base = await L.PDFDocument.load(rec.sources[0], { updateMetadata: false }); }
-    catch (e) {
-      if (/encrypt/i.test(String(e && e.message))) throw new Error(_('This PDF is password-protected, so it cannot be saved with changes.'));
-      throw e;
-    }
+    // each file unlocked (in memory) with its author's marks: what they do
+    // not allow is left out, and the saved file carries them again
+    const prot = [];
+    for (const buf of rec.sources) prot.push(await prepared(buf));
+    const allows = (entry, what) => entry.src < 0 || NpProtect.allows(prot[entry.src] && prot[entry.src].marks, what);
+    const base = await L.PDFDocument.load(prot[0].plain, { updateMetadata: false });
     // the document's language, for screen readers and other programs
     if (rec.lang) { try { base.setLanguage(rec.lang); } catch (e) { /* ignore */ } }
     const warnings = [];
@@ -5024,7 +5250,7 @@
     if (typeof NpFonts !== 'undefined') await Promise.all((rec.items || []).flatMap(itemFonts).map((f) => NpFonts.load(f).catch(() => null)));
 
     // form values
-    if (rec.fields && Object.keys(rec.fields).length) {
+    if (rec.fields && Object.keys(rec.fields).length && NpProtect.allows(prot[0].marks, 'form')) {
       const form = base.getForm();
       for (const [name, val] of Object.entries(rec.fields)) {
         try {
@@ -5048,7 +5274,7 @@
       if (entry.src === -1) page = base.addPage([entry.w, entry.h]);
       else if (entry.src === 0) page = orig[entry.index];
       else {
-        if (!others[entry.src]) others[entry.src] = await L.PDFDocument.load(rec.sources[entry.src], { ignoreEncryption: true, updateMetadata: false });
+        if (!others[entry.src]) others[entry.src] = await L.PDFDocument.load(prot[entry.src].plain, { updateMetadata: false });
         [page] = await base.copyPages(others[entry.src], [entry.index]);
       }
       ownInherited(page);
@@ -5123,8 +5349,9 @@
             L.pushGraphicsState(), L.concatTransformationMatrix(c, sn, -sn, c, cx - c * cx + sn * cy, cy - sn * cx - c * cy)])),
           ctx0.register(ctx0.contentStream([L.popGraphicsState()])));
       }
-      const items = (rec.items || []).filter((i) => i.page === entry.uid);
-      const ocr = rec.ocr && ocrFits(rec.ocr[entry.uid], entry, R) ? rec.ocr[entry.uid].lines : [];
+      const items = (rec.items || []).filter((i) => i.page === entry.uid && allows(entry, itemMark(i)));
+      // the text read from a scan goes in invisibly: a change to its content
+      const ocr = rec.ocr && ocrFits(rec.ocr[entry.uid], entry, R) && allows(entry, 'modify') ? rec.ocr[entry.uid].lines : [];
       if (!items.length && !ocr.length) continue;
       const regions = [];
       const box = page.getCropBox();
@@ -5343,7 +5570,10 @@
         } catch (e) { /* left as embedded */ }
       }
     }
-    const bytes = await base.save({ updateFieldAppearances: false });
+    let bytes = await base.save({ updateFieldAppearances: false });
+    // the author's marks, on every file that has pages from a marked one
+    const marks = NpProtect.strictest(rec.pages.filter((p) => p.src >= 0).map((p) => prot[p.src].marks));
+    if (marks) bytes = await NpProtect.lock(bytes.buffer.byteLength === bytes.byteLength ? bytes.buffer : bytes.slice().buffer, marks);
     // what the saved file could not carry as it was, said now and kept for
     // the save to say again after its own message (warnings())
     const said = [];
@@ -5371,8 +5601,10 @@
       const act = b.dataset.pdf;
       if (act === 'undo') undo();
       if (act === 'redo') redo();
+      if ((act === 'image' || act === 'sign') && toolOff(act)) { marksDialog(toolMark(act)); return; }
       if (act === 'image') pickImage();
       if (act === 'sign') signature();
+      if (act === 'marks') marksDialog();
       if (act === 'zoom-in') zoom('in');
       if (act === 'zoom-out') zoom('out');
       if (act === 'pages') document.body.classList.toggle('pdf-thumbs-open');
@@ -5676,9 +5908,13 @@
     return count;
   }
 
-  async function newRecord(buffer) {
+  // A PDF opened as a file → { stored, locked, pages, text }, or null when its
+  // password was not given (stored: the bytes to keep, js/protect.js)
+  async function newRecord(buffer, name) {
     await loadLibs();
-    const doc = await loadPdfJs(buffer);
+    const t = await takeIn(buffer, name);
+    if (!t) return null;
+    const doc = t.doc;
     const n = doc.numPages;
     let text = '';
     try {
@@ -5688,7 +5924,7 @@
       }
     } catch (e) { /* text is only for search */ }
     closePdf(doc);
-    return { pages: Array.from({ length: n }, (_, i) => ({ uid: uid(), src: 0, index: i, rotate: 0 })), text: text.replace(/[ \t]+/g, ' ').trim() };
+    return { stored: t.stored, locked: !!t.locked, pages: Array.from({ length: n }, (_, i) => ({ uid: uid(), src: 0, index: i, rotate: 0 })), text: text.replace(/[ \t]+/g, ' ').trim() };
   }
 
   async function suggestOcr(rec) {
@@ -5730,6 +5966,9 @@
     warnings: () => { const w = S.warnings || []; S.warnings = []; return w; },
     finishEditing,
     // every scanned page read now; the open document translated in place
-    readEverything, translate: translateOpen
+    readEverything, translate: translateOpen,
+    // whether every page of the open PDF allows something its author can
+    // forbid (copy, print…); if not, says so and offers the owner's password
+    permits: (what) => !S.rec || permits(S.rec.pages, what)
   };
 })();
