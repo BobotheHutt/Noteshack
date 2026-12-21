@@ -119,3 +119,65 @@ test('a Word file keeps its layout: styles, indents, spacing, numbers of every k
   // a style's indent and bold; a bold character style over it turns bold off
   expect(html).toContain('<p style="margin-left: 48px; margin-bottom: 6pt;"><strong>Bold </strong>not bold<strong><span style="text-transform: uppercase"> caps</span></strong></p>');
 });
+
+// Saved as a Word file: what is written, then opened again (and, by
+// tools/docx-compare.mjs, checked against LibreOffice)
+const asWord = (p, html, lang = 'en') => p.evaluate(async ([html, lang]) => {
+  const root = document.createElement('div');
+  root.innerHTML = html;
+  const blob = await NpDocx.export(root, { title: 'T', fontCss: 'Arial', size: 11, lineHeight: 1.15, page: 'letter', margins: 'normal', lang });
+  const buf = await blob.arrayBuffer();
+  const zip = await NpZip.read(buf);
+  return { doc: await zip.text('word/document.xml'), numbering: await zip.text('word/numbering.xml'), styles: await zip.text('word/styles.xml'), back: (await NpDocx.import(buf)).html };
+}, [html, lang]);
+
+test('a Word file keeps a cell that spans rows where it is, and the cells beside it', async ({ app: p }) => {
+  const w = await asWord(p, '<table><tbody><tr><th>Name</th><th>Day</th><th>Room</th></tr>' +
+    '<tr><td rowspan="2">Ana</td><td>Mon</td><td>4</td></tr><tr><td>Tue</td><td>5</td></tr>' +
+    '<tr><td colspan="2" rowspan="2">Both</td><td>6</td></tr><tr><td>7</td></tr></tbody></table>');
+  const rows = w.doc.match(/<w:tr>.*?<\/w:tr>/g);
+  expect(rows).toHaveLength(5);
+  // every row fills the three columns: a merged place stands under its cell
+  for (const r of rows) expect((r.match(/<w:tc>/g) || []).length + (r.match(/w:gridSpan w:val="2"/g) || []).length).toBe(3);
+  expect(rows[1]).toMatch(/<w:vMerge w:val="restart"\/><\/w:tcPr>.*Ana/);
+  expect(rows[2]).toMatch(/^<w:tr><w:tc><w:tcPr><w:tcW[^>]*\/><w:vMerge\/><\/w:tcPr><w:p\/><\/w:tc>.*Tue.*5/);
+  expect(rows[4]).toMatch(/^<w:tr><w:tc><w:tcPr><w:tcW[^>]*\/><w:gridSpan w:val="2"\/><w:vMerge\/>.*7/);
+  // and opened again, as it was
+  expect(w.back).toContain('<td rowspan="2"><p>Ana</p></td><td><p>Mon</p></td>');
+  expect(w.back).toContain('<td colspan="2" rowspan="2"><p>Both</p></td><td><p>6</p></td></tr><tr><td><p>7</p></td></tr>');
+});
+
+test('a Word file numbers lists inside lists under their own item: 2.1. under 2', async ({ app: p }) => {
+  const w = await asWord(p, '<ol class="np-outline"><li>One<ol class="np-outline"><li>A</li><li>B</li></ol></li>' +
+    '<li>Two<ol class="np-outline"><li>C</li></ol></li></ol>' +
+    '<ol><li>Other<ol type="a"><li>x</li></ol></li></ol>');
+  // the inner lists are the outer list's second level, in one numbering
+  const ids = [...w.doc.matchAll(/<w:ilvl w:val="(\d)"\/><w:numId w:val="(\d+)"\/>/g)].map((m) => m[1] + ':' + m[2]);
+  expect(ids).toEqual(['0:2', '1:2', '1:2', '0:2', '1:2', '0:3', '1:3']);
+  const abs = (n) => w.numbering.match(new RegExp('<w:abstractNum w:abstractNumId="' + (100 + n) + '">.*?</w:abstractNum>'))[0];
+  expect(abs(2)).toContain('<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1.%2."/>');
+  expect(abs(3)).toContain('<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%2."/>');
+  // opened again: Word's numbers
+  expect(w.back).toMatch(/Two.*<ol class="np-outline"[^>]*>(<li[^>]*>)?C/s);
+});
+
+test('a document in a right-to-left language is a right-to-left Word file', async ({ app: p }) => {
+  const w = await asWord(p, '<p>مرحبا بالعالم Noteshack 2026</p><p style="text-align: left;">يسار</p><table><tbody><tr><td>أ</td><td>ب</td></tr></tbody></table>', 'ar');
+  // paragraphs and the page run right to left; the language for that script
+  expect(w.styles).toContain('<w:lang w:val="ar" w:bidi="ar"/>');
+  expect(w.styles).toContain('<w:pPrDefault><w:pPr><w:bidi/>');
+  expect(w.doc).toMatch(/<w:bidi\/><\/w:sectPr>/);
+  expect(w.doc).toContain('<w:tblPr><w:tblStyle w:val="TableGrid"/><w:bidiVisual/>');
+  // Arabic in runs marked right to left; the English and the number not
+  expect(w.doc).toContain('<w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">مرحبا بالعالم</w:t></w:r><w:r><w:t xml:space="preserve"> Noteshack 2026</w:t></w:r>');
+  // put to the left by hand: Word's "right" in a right-to-left paragraph
+  expect(w.doc).toMatch(/<w:jc w:val="right"\/><\/w:pPr><w:r><w:rPr><w:rtl\/><\/w:rPr><w:t xml:space="preserve">يسار/);
+  // and read back to the left
+  expect(w.back).toContain('text-align: left');
+  // a left-to-right document is written as before
+  const en = await asWord(p, '<p>Hello مرحبا</p><p style="text-align: right;">R</p>');
+  expect(en.styles).not.toContain('w:bidi');
+  expect(en.doc).not.toContain('<w:bidi/>');
+  expect(en.doc).toContain('<w:jc w:val="right"/>');
+  expect(en.doc).toContain('<w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">مرحبا</w:t>');
+});

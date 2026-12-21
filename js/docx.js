@@ -34,6 +34,12 @@
   const FONT_TAG_PX = { 1: 10.67, 2: 13.33, 3: 16, 4: 18.67, 5: 24, 6: 32, 7: 48 };
 
   const PAGE = { letter: [12240, 15840], a4: [11906, 16838] };
+  // letters written right to left (Hebrew, Arabic and the scripts after them)
+  const RTL_CHAR = '\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF';
+  // text from the first such letter to the last of a stretch of them, with
+  // the spaces and marks between: a run of its own, marked right to left
+  const RTL_RUN = new RegExp('[' + RTL_CHAR + '](?:[^\\p{L}\\p{N}\\n\\t]*[' + RTL_CHAR + '])*', 'gu');
+  const RTL_LANG = /^(ar|arc|ckb|dv|fa|he|ku-arab|ps|sd|ug|ur|yi)(-|$)/i;
   const MARGIN = { narrow: 720, normal: 1440, wide: 2160 };
 
   /* ================= export ================= */
@@ -99,6 +105,8 @@
       const margin = MARGIN[opts.margins] || MARGIN.normal;
       this.pgMar = Array.isArray(opts.marginsIn) && opts.marginsIn.length === 4 ? opts.marginsIn.map((v) => Math.round(v * 1440)) : [margin, margin, margin, margin];
       this.contentTw = pw - this.pgMar[1] - this.pgMar[3];
+      // a document in a language written right to left: its paragraphs, tables and page run that way
+      this.rtl = RTL_LANG.test(opts.lang || '');
     }
 
     rel(type, target, external) {
@@ -107,11 +115,15 @@
       return id;
     }
 
-    // an ordered list: its own numbering, at its level, in its format
+    // an ordered list: its own numbering, its own level in its own format;
+    // the numbered lists inside it are its deeper levels (so Word counts
+    // them under its items: "2.1." under 2), each level set by the first
+    // list at it
     newOrderedList(start, level) {
-      const numId = this.orderedNums.length + 2;
-      this.orderedNums.push(Object.assign({ numId, start: start || 1 }, level));
-      return numId;
+      const n = { numId: this.orderedNums.length + 2, levels: [] };
+      n.levels[level.ilvl] = Object.assign({ start: start || 1 }, level);
+      this.orderedNums.push(n);
+      return n;
     }
 
     /* ----- runs ----- */
@@ -178,10 +190,25 @@
       if (r.u) s += '<w:u w:val="single"/>';
       if (r.shd) s += '<w:shd w:val="clear" w:color="auto" w:fill="' + r.shd + '"/>';
       if (r.va) s += '<w:vertAlign w:val="' + r.va + '"/>';
+      if (r.rtl) s += '<w:rtl/>';
       return s ? '<w:rPr>' + s + '</w:rPr>' : '';
     }
 
     textRun(text, r) {
+      // right-to-left letters in runs of their own, marked so
+      if (!r.rtl && RTL_RUN.test(text)) {
+        RTL_RUN.lastIndex = 0;
+        let s = '';
+        let at = 0;
+        for (const m of text.matchAll(RTL_RUN)) {
+          if (m.index > at) s += this.textRun(text.slice(at, m.index), r);
+          s += this.textRun(m[0], Object.assign({}, r, { rtl: true }));
+          at = m.index + m[0].length;
+        }
+        if (at < text.length) s += this.textRun(text.slice(at), r);
+        return s;
+      }
+      RTL_RUN.lastIndex = 0;
       const pieces = text.split(/(\n|\t)/).map((seg) => {
         if (seg === '\n') return '<w:br/>';
         if (seg === '\t') return '<w:tab/>';
@@ -299,7 +326,10 @@
         if (c.contains('img-center')) align = 'center';
         if (c.contains('img-right')) align = 'right';
       }
-      const jc = { center: 'center', right: 'right', end: 'right', justify: 'both' }[align];
+      // in a right-to-left paragraph Word's "left" is where lines start (the
+      // right), and its "right" where they end
+      const jc = this.rtl ? { center: 'center', left: 'right', end: 'right', justify: 'both' }[align]
+        : { center: 'center', right: 'right', end: 'right', justify: 'both' }[align];
       if (jc) pPr += '<w:jc w:val="' + jc + '"/>';
       return '<w:p>' + (pPr ? '<w:pPr>' + pPr + '</w:pPr>' : '') + out.join('') + '</w:p>';
     }
@@ -365,14 +395,25 @@
       const text = el.classList.contains('np-rp') ? N + ')' : el.classList.contains('np-pp') ? '(' + N + ')' : el.classList.contains('np-plain') ? N
         : el.classList.contains('np-outline') || el.classList.contains('np-outline-bare')
           ? Array.from({ length: ilvl + 1 }, (_v, i) => '%' + (i + 1)).join('.') + (el.classList.contains('np-outline') ? '.' : '') : N + '.';
-      const numId = ordered ? this.newOrderedList(parseInt(el.getAttribute('start'), 10), { ilvl, fmt, text, left, hanging }) : 1;
+      let num = null;
+      if (ordered) {
+        const start = parseInt(el.getAttribute('start'), 10) || 1;
+        const level = { ilvl, fmt, text, left, hanging, start };
+        // inside a numbered list: a deeper level of it, unless that level is
+        // already set another way (a list of its own then)
+        const outer = ctx.list && ctx.list.num;
+        const same = (a) => ['fmt', 'text', 'left', 'hanging', 'start'].every((k) => a[k] === level[k]);
+        if (outer && !outer.levels[ilvl]) outer.levels[ilvl] = level;
+        num = outer && same(outer.levels[ilvl]) ? outer : this.newOrderedList(start, level);
+      }
+      const numId = num ? num.numId : 1;
       for (const child of el.children) {
         if (child.tagName === 'UL' || child.tagName === 'OL') {
-          this.list(child, Object.assign({}, ctx, { list: { numId, ilvl, first: false, left, hanging } }), out);
+          this.list(child, Object.assign({}, ctx, { list: { numId, num, ilvl, first: false, left, hanging } }), out);
           continue;
         }
         if (child.tagName !== 'LI') continue;
-        const list = { numId, ilvl, first: true, check, checked: child.getAttribute('data-checked') === 'true', left: check ? (ctx.indent || 0) + ilvl * 720 : left, hanging: check ? 0 : hanging };
+        const list = { numId, num, ilvl, first: true, check, checked: child.getAttribute('data-checked') === 'true', left: check ? (ctx.indent || 0) + ilvl * 720 : left, hanging: check ? 0 : hanging };
         const liCtx = Object.assign({}, ctx, { list, box: child, indent: check ? (ctx.indent || 0) + ilvl * 720 : ctx.indent });
         let inline = [];
         const flush = (force) => {
@@ -399,32 +440,48 @@
 
     table(el, ctx) {
       const rows = Array.from(el.rows);
-      let cols = 1;
-      for (const r of rows) {
+      // the table as a grid: each cell where it starts, and the places below
+      // it that a cell spanning rows covers (Word marks those as merged)
+      const grid = rows.map(() => []);
+      rows.forEach((r, ri) => {
         let c = 0;
-        for (const cell of r.cells) c += cell.colSpan || 1;
-        cols = Math.max(cols, c);
-      }
+        for (const cell of r.cells) {
+          while (grid[ri][c]) c++;
+          const cs = Math.max(1, cell.colSpan || 1);
+          const rs = Math.max(1, Math.min(cell.rowSpan || rows.length - ri, rows.length - ri));
+          for (let dr = 0; dr < rs; dr++) {
+            grid[ri + dr][c] = { cell, top: dr === 0, cs, rs };
+            for (let dc = 1; dc < cs; dc++) grid[ri + dr][c + dc] = { covered: true };
+          }
+          c += cs;
+        }
+      });
+      const cols = Math.max(1, ...grid.map((g) => g.length));
       const colW = Math.floor(this.contentTw / cols);
-      let xml = '<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="' + colW * cols + '" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>';
+      let xml = '<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/>' + (this.rtl ? '<w:bidiVisual/>' : '') + '<w:tblW w:w="' + colW * cols + '" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>';
       for (let i = 0; i < cols; i++) xml += '<w:gridCol w:w="' + colW + '"/>';
       xml += '</w:tblGrid>';
-      for (const r of rows) {
+      rows.forEach((r, ri) => {
         const header = r.cells.length && Array.from(r.cells).every((c) => c.tagName === 'TH');
         xml += '<w:tr>' + (header ? '<w:trPr><w:tblHeader/></w:trPr>' : '');
-        for (const cell of r.cells) {
-          const span = cell.colSpan || 1;
+        for (let c = 0; c < cols; c++) {
+          const at = grid[ri][c];
+          if (at && at.covered) continue;
+          const span = at ? at.cs : 1;
+          const merge = at && at.rs > 1 ? (at.top ? '<w:vMerge w:val="restart"/>' : '<w:vMerge/>') : '';
+          const th = !!at && at.cell.tagName === 'TH';
+          const tcPr = '<w:tcPr><w:tcW w:w="' + colW * span + '" w:type="dxa"/>' + (span > 1 ? '<w:gridSpan w:val="' + span + '"/>' : '') + merge +
+            (th ? '<w:shd w:val="clear" w:color="auto" w:fill="F2F3F5"/>' : '') + '</w:tcPr>';
+          // a place a cell above covers, or a row shorter than the rest: an empty cell
+          if (!at || !at.top) { xml += '<w:tc>' + tcPr + '<w:p/></w:tc>'; continue; }
           const out = [];
-          const cctx = { rpr: Object.assign({}, ctx.rpr, cell.tagName === 'TH' ? { b: true } : {}), align: cell.style.textAlign || '', container: cell };
-          this.blocks(cell, cctx, out);
+          const cctx = { rpr: Object.assign({}, ctx.rpr, th ? { b: true } : {}), align: at.cell.style.textAlign || '', container: at.cell };
+          this.blocks(at.cell, cctx, out);
           if (!out.length) out.push('<w:p/>');
-          xml += '<w:tc><w:tcPr><w:tcW w:w="' + colW * span + '" w:type="dxa"/>' +
-            (span > 1 ? '<w:gridSpan w:val="' + span + '"/>' : '') +
-            (cell.tagName === 'TH' ? '<w:shd w:val="clear" w:color="auto" w:fill="F2F3F5"/>' : '') +
-            '</w:tcPr>' + out.join('') + '</w:tc>';
+          xml += '<w:tc>' + tcPr + out.join('') + '</w:tc>';
         }
         xml += '</w:tr>';
-      }
+      });
       return xml + '</w:tbl>';
     }
 
@@ -442,8 +499,8 @@
       return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
         '<w:styles xmlns:w="' + NS.w + '">' +
         '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="' + font + '" w:hAnsi="' + font + '" w:cs="' + font + '" w:eastAsia="' + font + '"/>' +
-        '<w:sz w:val="' + sz + '"/><w:szCs w:val="' + sz + '"/><w:lang w:val="' + x(o.lang || 'en-US') + '"/></w:rPr></w:rPrDefault>' +
-        '<w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="' + line + '" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
+        '<w:sz w:val="' + sz + '"/><w:szCs w:val="' + sz + '"/><w:lang w:val="' + x(o.lang || 'en-US') + '"' + (this.rtl ? ' w:bidi="' + x(o.lang) + '"' : '') + '/></w:rPr></w:rPrDefault>' +
+        '<w:pPrDefault><w:pPr>' + (this.rtl ? '<w:bidi/>' : '') + '<w:spacing w:after="0" w:line="' + line + '" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
         '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>' +
         heading(1, Math.round(sz * 2), 360, 120) + heading(2, Math.round(sz * 1.5), 300, 100) + heading(3, Math.round(sz * 1.25), 240, 80) +
         heading(4, Math.round(sz * 1.1), 200, 60) + heading(5, sz, 200, 60) + heading(6, sz, 200, 60) +
@@ -473,10 +530,10 @@
       for (const n of this.orderedNums) {
         s += '<w:abstractNum w:abstractNumId="' + (100 + n.numId) + '"><w:multiLevelType w:val="hybridMultilevel"/>';
         for (let i = 0; i < 9; i++) {
-          const own = i === (n.ilvl || 0) && n.fmt;
-          s += '<w:lvl w:ilvl="' + i + '"><w:start w:val="' + (own ? n.start : 1) + '"/><w:numFmt w:val="' + (own ? n.fmt : fmts[i % 3]) + '"/>' +
-            '<w:lvlText w:val="' + x(own ? n.text : '%' + (i + 1) + '.') + '"/><w:lvlJc w:val="left"/>' +
-            '<w:pPr><w:ind w:left="' + (own ? n.left : 720 * (i + 1)) + '" w:hanging="' + (own ? n.hanging : 360) + '"/></w:pPr></w:lvl>';
+          const own = n.levels[i];
+          s += '<w:lvl w:ilvl="' + i + '"><w:start w:val="' + (own ? own.start : 1) + '"/><w:numFmt w:val="' + (own ? own.fmt : fmts[i % 3]) + '"/>' +
+            '<w:lvlText w:val="' + x(own ? own.text : '%' + (i + 1) + '.') + '"/><w:lvlJc w:val="left"/>' +
+            '<w:pPr><w:ind w:left="' + (own ? own.left : 720 * (i + 1)) + '" w:hanging="' + (own ? own.hanging : 360) + '"/></w:pPr></w:lvl>';
         }
         s += '</w:abstractNum>';
       }
@@ -501,7 +558,7 @@
     const docXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<w:document xmlns:w="' + NS.w + '" xmlns:r="' + NS.r + '" xmlns:wp="' + NS.wp + '" xmlns:a="' + NS.a + '" xmlns:pic="' + NS.pic + '">' +
       '<w:body>' + body.join('') +
-      '<w:sectPr><w:pgSz w:w="' + pw + '" w:h="' + ph + '"/><w:pgMar w:top="' + mt + '" w:right="' + mr + '" w:bottom="' + mb + '" w:left="' + ml + '" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>' +
+      '<w:sectPr><w:pgSz w:w="' + pw + '" w:h="' + ph + '"/><w:pgMar w:top="' + mt + '" w:right="' + mr + '" w:bottom="' + mb + '" w:left="' + ml + '" w:header="720" w:footer="720" w:gutter="0"/>' + (wr.rtl ? '<w:bidi/>' : '') + '</w:sectPr>' +
       '</w:body></w:document>';
 
     const docRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="' + NS.rel + '">' +
@@ -628,6 +685,7 @@
       }
       const jc = attr(kid(pPr, 'jc'), 'val');
       if (jc) p.jc = jc;
+      if (kid(pPr, 'bidi')) p.bidi = on(kid(pPr, 'bidi'));
       const numPr = kid(pPr, 'numPr');
       if (numPr) {
         if (attr(kid(numPr, 'numId'), 'val') != null) p.numId = attr(kid(numPr, 'numId'), 'val');
@@ -973,20 +1031,35 @@
     }
 
     async function table(tbl) {
-      let html = '<table><tbody>';
+      // cells by row; one merged down (vMerge) is a cell spanning those rows
+      const rows = [];
+      const open = new Map(); // grid column → the cell a merge started at
       let first = true;
       for (const tr of kids(tbl, 'tr')) {
         const header = first && !!kid(kid(tr, 'trPr'), 'tblHeader');
-        html += '<tr>';
+        const row = [];
+        let col = parseInt(attr(kid(kid(tr, 'trPr'), 'gridBefore'), 'val') || '0', 10) || 0;
         for (const tc of kids(tr, 'tc')) {
           const tcPr = kid(tc, 'tcPr');
-          const span = parseInt(attr(kid(tcPr, 'gridSpan'), 'val') || '1', 10);
-          const cell = header ? 'th' : 'td';
-          const content = await body(tc);
-          html += '<' + cell + (span > 1 ? ' colspan="' + span + '"' : '') + '>' + (content || '<br>') + '</' + cell + '>';
+          const span = parseInt(attr(kid(tcPr, 'gridSpan'), 'val') || '1', 10) || 1;
+          const vm = kid(tcPr, 'vMerge');
+          const goesOn = vm && (attr(vm, 'val') || 'continue') === 'continue';
+          if (goesOn && open.has(col)) { open.get(col).rowspan++; col += span; continue; }
+          const cell = { tag: header ? 'th' : 'td', span, rowspan: 1, content: await body(tc) };
+          if (vm && !goesOn) open.set(col, cell); else open.delete(col);
+          row.push(cell);
+          col += span;
+        }
+        rows.push(row);
+        first = false;
+      }
+      let html = '<table><tbody>';
+      for (const row of rows) {
+        html += '<tr>';
+        for (const c of row) {
+          html += '<' + c.tag + (c.span > 1 ? ' colspan="' + c.span + '"' : '') + (c.rowspan > 1 ? ' rowspan="' + c.rowspan + '"' : '') + '>' + (c.content || '<br>') + '</' + c.tag + '>';
         }
         html += '</tr>';
-        first = false;
       }
       return html + '</tbody></table>';
     }
@@ -1013,7 +1086,9 @@
           if (Math.abs(lh - settings.lineHeight) > 0.01) st.push('line-height: ' + lh);
         }
       }
-      const align = { center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify' }[p.props.jc];
+      // in a right-to-left paragraph Word's "right" is where lines end: the left
+      const align = (p.props.bidi ? { center: 'center', right: 'left', end: 'left', both: 'justify', distribute: 'justify' }
+        : { center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify' })[p.props.jc];
       if (align) st.push('text-align: ' + align);
       return st.length ? ' style="' + st.join('; ') + ';"' : '';
     }
