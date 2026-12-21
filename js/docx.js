@@ -36,6 +36,8 @@
   const FONT_TAG_PX = { 1: 10.67, 2: 13.33, 3: 16, 4: 18.67, 5: 24, 6: 32, 7: 48 };
 
   const PAGE = { letter: [12240, 15840], a4: [11906, 16838] };
+  // a page's width and height (twips), turned on its side when landscape
+  const pageSize = (o) => { const [w, h] = PAGE[o.page] || PAGE.letter; return o.landscape ? [h, w] : [w, h]; };
   // letters written right to left (Hebrew, Arabic and the scripts after them)
   const RTL_CHAR = '\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF';
   // text from the first such letter to the last of a stretch of them, with
@@ -96,7 +98,7 @@
       this.orderedNums = [];
       this.images = new Map();
       this.drawId = 1;
-      const [pw] = PAGE[opts.page] || PAGE.letter;
+      const [pw] = pageSize(opts);
       const margin = MARGIN[opts.margins] || MARGIN.normal;
       this.pgMar = Array.isArray(opts.marginsIn) && opts.marginsIn.length === 4 ? opts.marginsIn.map((v) => Math.round(v * 1440)) : [margin, margin, margin, margin];
       this.contentTw = pw - this.pgMar[1] - this.pgMar[3];
@@ -591,7 +593,7 @@
     wr.blocks(root, { container: root }, body);
     if (!body.length) body.push('<w:p/>');
 
-    const [pw, ph] = PAGE[o.page] || PAGE.letter;
+    const [pw, ph] = pageSize(o);
     const [mt, mr, mb, ml] = wr.pgMar;
     const edges = edgeParts(o, wr);
     // the header and footer halfway into their margins (half an inch at most)
@@ -600,7 +602,7 @@
     const docXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<w:document xmlns:w="' + NS.w + '" xmlns:r="' + NS.r + '" xmlns:wp="' + NS.wp + '" xmlns:a="' + NS.a + '" xmlns:pic="' + NS.pic + '">' +
       '<w:body>' + body.join('') +
-      '<w:sectPr>' + edges.map((e) => '<w:' + e.tag + 'Reference w:type="' + e.type + '" r:id="' + e.id + '"/>').join('') + '<w:pgSz w:w="' + pw + '" w:h="' + ph + '"/><w:pgMar w:top="' + mt + '" w:right="' + mr + '" w:bottom="' + mb + '" w:left="' + ml + '" w:header="' + hd + '" w:footer="' + fd + '" w:gutter="0"/>' + (o.firstOff && edges.length ? '<w:titlePg/>' : '') + (wr.rtl ? '<w:bidi/>' : '') + '</w:sectPr>' +
+      '<w:sectPr>' + edges.map((e) => '<w:' + e.tag + 'Reference w:type="' + e.type + '" r:id="' + e.id + '"/>').join('') + '<w:pgSz w:w="' + pw + '" w:h="' + ph + '"' + (o.landscape ? ' w:orient="landscape"' : '') + '/><w:pgMar w:top="' + mt + '" w:right="' + mr + '" w:bottom="' + mb + '" w:left="' + ml + '" w:header="' + hd + '" w:footer="' + fd + '" w:gutter="0"/>' + (o.firstOff && edges.length ? '<w:titlePg/>' : '') + (wr.rtl ? '<w:bidi/>' : '') + '</w:sectPr>' +
       '</w:body></w:document>';
 
     const docRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="' + NS.rel + '">' +
@@ -976,15 +978,21 @@
     const baseLine = lineHeightOf(baseP) || 1.15;
     const sect = doc.getElementsByTagNameNS(NS.w, 'sectPr');
     const lastSect = sect[sect.length - 1];
-    const pgW = tw(kid(lastSect, 'pgSz'), 'w');
+    // the paper by its shorter side; on its side when wider than tall
+    const pgSz = kid(lastSect, 'pgSz');
+    const pgW = tw(pgSz, 'w');
+    const pgH = tw(pgSz, 'h');
+    const turned = pgW && pgH ? pgW > pgH : attr(pgSz, 'orient') === 'landscape';
+    const shortSide = pgW && pgH ? Math.min(pgW, pgH) : pgW;
     const pgMar = kid(lastSect, 'pgMar');
     const pgLeft = tw(pgMar, 'left');
     const settings = {
       size: Math.round(baseSize * 2) / 2,
       lineHeight: Math.round(baseLine * 100) / 100,
-      paper: pgW && Math.abs(pgW - 11906) < 120 ? 'a4' : 'letter',
+      paper: shortSide && Math.abs(shortSide - 11906) < 120 ? 'a4' : 'letter',
       margins: pgLeft == null ? 'normal' : pgLeft < 1080 ? 'narrow' : pgLeft > 1800 ? 'wide' : 'normal'
     };
+    if (turned) settings.orientation = 'landscape';
     // and the file's own margins, side by side (inches)
     if (pgMar) settings.marginsIn = ['top', 'right', 'bottom', 'left'].map((k) => Math.round(Math.max(0, tw(pgMar, k) || 0) / 1440 * 100) / 100);
     const FONT_KEYS = { arial: 'arial', verdana: 'verdana', 'trebuchet ms': 'trebuchet', georgia: 'georgia', 'times new roman': 'times', garamond: 'garamond', 'courier new': 'mono' };

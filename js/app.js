@@ -110,7 +110,11 @@
   const MARGINS = { narrow: { css: '0.5in', label: _('Narrow (0.5 in)') }, normal: { css: '1in', label: _('Normal (1 in)') }, wide: { css: '1.5in', label: _('Wide (1.5 in)') } };
 
   // a document's paper, by its page settings
-  const paperOf = (s) => (Object.prototype.hasOwnProperty.call(PAPER, s.paper) ? PAPER[s.paper] : PAPER.letter);
+  // the page's size as it stands: turned on its side, width and height swap
+  const paperOf = (s) => {
+    const p = Object.prototype.hasOwnProperty.call(PAPER, s.paper) ? PAPER[s.paper] : PAPER.letter;
+    return s.orientation === 'landscape' ? Object.assign({}, p, { w: p.h, h: p.w, css: p.css + ' landscape' }) : p;
+  };
 
   const PALETTE = [
     '#000000', '#434343', '#666666', '#999999', '#b7b7b7', '#cccccc', '#d9d9d9', '#efefef', '#f3f3f3', '#ffffff',
@@ -510,11 +514,11 @@
     if (!(await leaveCurrent())) return null;
     await dropBlankCurrent();
     const doc = newDocRecord(html, title);
-    // a file's header, footer and page numbers are its own: none from the
-    // defaults when it has none
+    // a file's header, footer, page numbers and orientation are its own:
+    // none from the defaults when it has none (it stands upright)
     if (opts.settings) {
       const base = Object.assign({}, doc.settings);
-      for (const k of ['header', 'footer', 'numbers', 'firstOff']) delete base[k];
+      for (const k of ['header', 'footer', 'numbers', 'firstOff', 'orientation']) delete base[k];
       doc.settings = NpRecords.pageSettings(Object.assign(base, opts.settings), settings.defaults);
     }
     const tmp = document.createElement('div');
@@ -2341,6 +2345,7 @@
         el('label', { class: 'field' }, el('span', {}, _('Size')), size)),
       el('div', { class: 'field' }, el('span', {}, _('Line spacing')), radioGroup('lh', LINE_HEIGHTS.map((n) => [n, n === 1 ? _('Single') : n === 2 ? _('Double') : String(n)]), s.lineHeight)),
       el('div', { class: 'field' }, el('span', {}, _('Paper size')), radioGroup('paper', Object.entries(PAPER).map(([k, v]) => [k, v.label]), s.paper)),
+      el('div', { class: 'field' }, el('span', {}, _('Orientation')), radioGroup('orient', [['portrait', _('Portrait')], ['landscape', _('Landscape')]], s.orientation === 'landscape' ? 'landscape' : 'portrait')),
       el('div', { class: 'field' }, el('span', {}, _('Margins')), radioGroup('margins', Object.entries(MARGINS).map(([k, v]) => [k, v.label]), s.margins)),
       edgeField('header', _('Header'), s.header),
       edgeField('footer', _('Footer'), s.footer),
@@ -2355,6 +2360,7 @@
       font: font.value, size: +size.value,
       lineHeight: +body.querySelector('input[name=lh]:checked').value,
       paper: body.querySelector('input[name=paper]:checked').value,
+      orientation: body.querySelector('input[name=orient]:checked').value,
       margins: body.querySelector('input[name=margins]:checked').value
     };
     // a Word file's own margins stay unless another preset is chosen
@@ -2576,7 +2582,7 @@
         '</title>\n<style>\n' + exportCss() + '\n</style>\n</head>\n<body>\n<article>' + unmarked(serialize()) + '</article>\n</body>\n</html>\n'], { type: 'text/html;charset=utf-8' }));
     }
     const s = docSettings();
-    return out(await NpDocx.export(editor, { title: name, fontCss: fontByKey(s.font).css, size: s.size, lineHeight: s.lineHeight, page: s.paper, margins: s.margins, marginsIn: s.marginsIn, header: s.header, footer: s.footer, numbers: s.numbers, firstOff: s.firstOff, lang: docLang(doc) }));
+    return out(await NpDocx.export(editor, { title: name, fontCss: fontByKey(s.font).css, size: s.size, lineHeight: s.lineHeight, page: s.paper, landscape: s.orientation === 'landscape', margins: s.margins, marginsIn: s.marginsIn, header: s.header, footer: s.footer, numbers: s.numbers, firstOff: s.firstOff, lang: docLang(doc) }));
   }
 
   // A PDF's words as paragraphs, page by page: [[{ tag, runs: [{ text, bold }] }]].

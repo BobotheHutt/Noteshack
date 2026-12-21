@@ -10,13 +10,13 @@ const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
 // a Word file: a paragraph, the section's references, its parts
 // (parts: { 'header1.xml': '<w:hdr …>…', … }, refs: [[tag, type, file]])
-async function wordFile(p, name, { refs, parts, titlePg = false, styles = null }) {
-  const bytes = await p.evaluate(async ([refs, parts, titlePg, styles, W, R]) => {
+async function wordFile(p, name, { refs, parts, titlePg = false, styles = null, pgSz = '<w:pgSz w:w="12240" w:h="15840"/>' }) {
+  const bytes = await p.evaluate(async ([refs, parts, titlePg, styles, W, R, pgSz]) => {
     const rel = (i, tag, file) => '<Relationship Id="rIdE' + i + '" Type="' + R + '/' + tag + '" Target="' + file + '"/>';
     const doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="' + W + '" xmlns:r="' + R + '"><w:body>' +
       '<w:p><w:r><w:t>The body of the document.</w:t></w:r></w:p><w:sectPr>' +
       refs.map(([tag, type], i) => '<w:' + tag + 'Reference w:type="' + type + '" r:id="rIdE' + i + '"/>').join('') +
-      '<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/>' +
+      pgSz + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/>' +
       (titlePg ? '<w:titlePg/>' : '') + '</w:sectPr></w:body></w:document>';
     const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
       (styles ? '<Relationship Id="rIdS" Type="' + R + '/styles" Target="styles.xml"/>' : '') +
@@ -26,7 +26,7 @@ async function wordFile(p, name, { refs, parts, titlePg = false, styles = null }
     if (styles) files.push({ name: 'word/styles.xml', data: styles });
     const blob = NpZip.write(files, 'application/zip');
     return [...new Uint8Array(await blob.arrayBuffer())];
-  }, [refs, parts, titlePg, styles, W, R]);
+  }, [refs, parts, titlePg, styles, W, R, pgSz]);
   const file = test.info().outputPath(name);
   fs.writeFileSync(file, Buffer.from(bytes));
   return file;
@@ -149,4 +149,17 @@ test('a Word file with no header or footer takes none from the defaults for new 
   await p.setInputFiles('#file-open', await wordFile(p, 'plain.docx', { refs: [], parts: {} }));
   await expect(p.locator('#editor')).toContainText('The body of the document.');
   await edges(p).toEqual({});
+});
+
+test('a landscape A4 Word file opens as landscape A4, and saves as it came', async ({ app: p }) => {
+  await p.setInputFiles('#file-open', await wordFile(p, 'wide.docx', { refs: [], parts: {}, pgSz: '<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/>' }));
+  await expect(p.locator('#editor')).toContainText('The body of the document.');
+  await expect.poll(() => p.evaluate(() => document.getElementById('page-rule').textContent)).toBe('@page { size: A4 landscape; margin: 0; }');
+  const dl = await saveAsType(p, 'docx');
+  const file = test.info().outputPath('wide-saved.docx');
+  await dl.saveAs(file);
+  expect((await partsOf(p, file))['word/document.xml']).toContain('<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/>');
+  // a landscape Letter file without the orient mark (wider than tall is enough)
+  await p.setInputFiles('#file-open', await wordFile(p, 'wide-letter.docx', { refs: [], parts: {}, pgSz: '<w:pgSz w:w="15840" w:h="12240"/>' }));
+  await expect.poll(() => p.evaluate(() => document.getElementById('page-rule').textContent)).toBe('@page { size: letter landscape; margin: 0; }');
 });

@@ -128,3 +128,28 @@ test('a paragraph longer than a page goes on over several, keeping its bold; pic
   expect(tasks).toEqual(Array.from({ length: 40 }, (_, i) => 'Task ' + (i + 1) + ':' + (i % 2 ? 'true' : 'false')));
   pages.forEach((pg, i) => expect(pg.top).toEqual(['', '', 'Page ' + (i + 1)]));
 });
+
+test('landscape: the page turns wide in the editor and when printed, and stays so', async ({ app: p }) => {
+  const paras = Array.from({ length: 30 }, (_, i) => '<p>Line ' + (i + 1) + ' of a wide document, with enough words in it to wrap across the page.</p>').join('');
+  await start(p, paras);
+  const portrait = await printPages(p);
+  await p.evaluate(() => { document.getElementById('print-sheets').remove(); });
+  await p.evaluate(() => document.querySelector('[data-action="page-setup"]').click());
+  const dlg = p.locator('dialog[open]');
+  await dlg.locator('label.radio', { hasText: 'Landscape' }).click();
+  await dlg.locator('button', { hasText: 'Apply' }).click();
+  await expect(dlg).toHaveCount(0);
+  // the page is wider than tall, and the browser prints it that way
+  const size = await p.evaluate(() => { const r = document.getElementById('page').getBoundingClientRect(); return [r.width, getComputedStyle(document.getElementById('page')).getPropertyValue('--paper-h')]; });
+  expect(size[1].trim()).toBe('8.5in');
+  expect(await p.evaluate(() => document.getElementById('page-rule').textContent)).toBe('@page { size: letter landscape; margin: 0; }');
+  const wide = await printPages(p);
+  const box = await p.evaluate(() => { const r = document.querySelector('#print-sheets .np-sheet').getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; });
+  expect(box).toEqual([1056, 816]);
+  // shorter pages: more of them, every word still there once
+  expect(wide.length).toBeGreaterThan(portrait.length);
+  expect(words(wide.map((pg) => pg.text).join(' '))).toBe(words(portrait.map((pg) => pg.text).join(' ')));
+  await expect(p.locator('#save-status')).toHaveText(/Saved/);
+  await p.reload(); await p.waitForSelector('body.ready');
+  expect(await p.evaluate(() => document.getElementById('page-rule').textContent)).toBe('@page { size: letter landscape; margin: 0; }');
+});

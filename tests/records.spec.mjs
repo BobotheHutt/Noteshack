@@ -153,9 +153,9 @@ test('each check accepts what the app writes and repairs everything else', async
     const text = (it) => pdf({ items: [Object.assign({ id: 'i1', type: 'text', page: 'a1', x: 1, y: 2, size: 12, family: 'sans', color: '#111111', text: 'a' }, it)] });
     return {
       settingsOk: R.pageSettings({ font: 'times', size: 10.5, lineHeight: 1.15, paper: 'a4', margins: 'narrow', marginsIn: [1, 1.25, 1, 1.25],
-        header: { text: 'Acme · Report', align: 'left' }, footer: { text: 'Draft', align: 'right' }, numbers: { at: 'bottom-center', style: 'n-of' }, firstOff: true }),
+        header: { text: 'Acme · Report', align: 'left' }, footer: { text: 'Draft', align: 'right' }, numbers: { at: 'bottom-center', style: 'n-of' }, firstOff: true, orientation: 'landscape' }),
       settingsBad: R.pageSettings({ font: '__proto__', size: Infinity, lineHeight: '2', paper: 'constructor', margins: 'x', marginsIn: [1, 1],
-        header: { text: 5, align: 'left' }, footer: { text: 'two\nlines', align: 'left' }, numbers: { at: 'middle', style: 'n' }, firstOff: 'yes' }, { paper: 'a4', size: 9 }),
+        header: { text: 5, align: 'left' }, footer: { text: 'two\nlines', align: 'left' }, numbers: { at: 'middle', style: 'n' }, firstOff: 'yes', orientation: 'sideways' }, { paper: 'a4', size: 9 }),
       // nothing at the edges: "not on the first page" means nothing either
       settingsBlank: R.pageSettings({ header: { text: '   ', align: 'center' }, footer: { text: 'x'.repeat(301), align: 'center' }, numbers: { at: 'top-left', style: 'roman' }, firstOff: true }),
       app: R.appSettings({ zoom: 3, sidebar: 'yes', lastDoc: '__proto__', voice: 7 }),
@@ -178,7 +178,7 @@ test('each check accepts what the app writes and repairs everything else', async
     };
   });
   expect(r.settingsOk).toEqual({ font: 'times', size: 10.5, lineHeight: 1.15, paper: 'a4', margins: 'narrow', marginsIn: [1, 1.25, 1, 1.25],
-    header: { text: 'Acme · Report', align: 'left' }, footer: { text: 'Draft', align: 'right' }, numbers: { at: 'bottom-center', style: 'n-of' }, firstOff: true });
+    header: { text: 'Acme · Report', align: 'left' }, footer: { text: 'Draft', align: 'right' }, numbers: { at: 'bottom-center', style: 'n-of' }, firstOff: true, orientation: 'landscape' });
   expect(r.settingsBlank).toEqual({ font: 'sans', size: 12, lineHeight: 1.5, paper: 'letter', margins: 'normal' });
   expect(r.settingsBad).toEqual({ font: 'sans', size: 9, lineHeight: 1.5, paper: 'a4', margins: 'normal' });
   expect(r.app).toMatchObject({ zoom: 1, sidebar: true, lastDoc: null, voice: '' });
