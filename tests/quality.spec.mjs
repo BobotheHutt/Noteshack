@@ -71,7 +71,10 @@ test('works offline once loaded', async ({ app: p, context, browserName }) => {
 // under the plain file names for a few minutes after one: offline, the page
 // must run the release it was loaded with, and a library be the one asked for.
 test('offline, the page runs its own release, never an older copy on the way', async ({ page: p, context, browserName }) => {
-  test.skip(browserName === 'webkit', 'the test tool cannot emulate offline with a service worker in WebKit');
+  // Standing in old copies needs the test tool to answer requests itself, and
+  // in Firefox that leaves the offline cache out (it bypasses service workers);
+  // in WebKit offline cannot be emulated with one at all.
+  test.skip(browserName !== 'chromium', 'the test tool cannot stand in files for a service worker here');
   await context.addInitScript(() => { try { localStorage.setItem('np.welcome', 'hidden'); localStorage.setItem('np.safari-note', 'shown'); } catch (e) { /* ignore */ } });
   const old = (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: 'window.__old = true;' });
   await context.route(/\/js\/app\.js$/, old);
