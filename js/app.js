@@ -28,7 +28,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.21-85';
+  const APP_VERSION = '2026.12.21-86';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -142,11 +142,11 @@
   // Each is given the app's parts it uses (functions, and getters for what
   // changes); set up before anything below runs.
   NpTables.init({ editor, exec, caretTo, closestInEditor, selectNode, replaceUndoable, updateCtxBar, uid, clamp, $$ });
-  NpPicture.init({ $, editor, workspace, exec, selectNode, replaceUndoable, updateCtxBar, restoreSelection, currentRange, promptDialog, toast, escapeHtml, uid, clamp });
+  NpPicture.init({ $, editor, workspace, exec, afterEdit, selectNode, replaceUndoable, updateCtxBar, restoreSelection, currentRange, promptDialog, toast, escapeHtml, uid, clamp });
   NpFind.init({ $, editor, afterEdit, saveNow, selectionInEditor, textIndex, scrollRangeIntoView, hasHighlights, toast, debounce, fmtNum, mod, savedRange: () => savedRange });
   NpNotes.init({ el, dialog, toast, backupAll, leaveCurrent, APP_VERSION, docs: () => docs });
   const { insertTable, tableOp, moveCell } = NpTables;
-  const { selectImage, hideImageFrame, positionImageFrame, setImage, insertImageFile, editAlt, imageUrlDialog, selected: selectedImage } = NpPicture;
+  const { selectImage, hideImageFrame, positionImageFrame, setImage, insertImageFile, editAlt, imageUrlDialog, readText, reading: readingImage, selected: selectedImage } = NpPicture;
   const { openFind, closeFind, findStep, replaceOne, replaceAll, scheduleFind, isOpen: findOpen } = NpFind;
   const { welcomeDialog, safariNote, backupReminder, noteStack, showUpdate, checkForUpdate, reportDialog, storageDialog, aboutDialog } = NpNotes;
 
@@ -1868,6 +1868,7 @@
         el('button', { class: 'ctx-btn text' + (img.classList.contains('img-right') ? ' on' : ''), type: 'button', title: _('Wrap text, image on the right'), onclick: () => setImage(img, (c) => { c.classList.remove('img-center', 'img-left'); c.classList.add('img-right'); }) }, _('Wrap right')),
         el('span', { class: 'tb-sep' }),
         el('button', { class: 'ctx-btn text', type: 'button', onclick: () => editAlt(img) }, _('Alt text')),
+        el('button', { class: 'ctx-btn text', type: 'button', disabled: !!readingImage(), title: _('Put the text in this picture into the document, below it'), onclick: () => readText(img) }, readingImage() ? _('Reading…') : _('Read text')),
         ctxButton('trash', _('Delete image'), () => { hideImageFrame(); selectNode(img); exec('delete'); })
       ];
     } else {

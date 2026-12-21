@@ -13,7 +13,7 @@ and lets you edit and sign PDFs.
 - Any font size and font for selected text, a text color and highlight palette
 - Alignment, indent, links, horizontal lines, page breaks, special characters
 - Tables: insert from a size grid, add or delete rows and columns, header row, Tab between cells
-- Images: insert, paste or drag in; resize by dragging or by preset; center or wrap text; alt text
+- Images: insert, paste or drag in; resize by dragging or by preset; center or wrap text; alt text; **Read text** puts the words in a picture (a pasted screenshot, a photo of a page) into the document below it, read on your computer like a scan (dark mode and coloured bars too)
 - **Markdown shortcuts** while you type: `#` heading, `-` bullet, `1.` numbers, `[ ]` checklist, `>` quote, ```` ``` ```` code, `---` line
 
 **Documents**
@@ -229,7 +229,7 @@ js/boot.js             sets the theme before the page first draws; browser stora
 styles.css             all styling: light and dark themes, phone layout, print
 js/app.js              the editor and the rest of the app
 js/tables.js           tables in a document
-js/picture.js          pictures in a document: selecting, resizing, adding
+js/picture.js          pictures in a document: selecting, resizing, adding, reading their text
 js/find.js             find and replace
 js/notes.js            welcome, notes at the bottom, Report a problem, Storage, About
 js/store.js            document storage (IndexedDB)

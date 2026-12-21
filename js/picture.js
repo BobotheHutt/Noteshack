@@ -1,6 +1,6 @@
 /* Noteshack — pictures in a document: selecting one (its frame and resize
    handle), its alt text, adding one from a file or a link (large photos
-   scaled down). (js/images.js is about image file formats.)
+   scaled down), reading the text in one. (js/images.js is about image file formats.)
    NpPicture.init(app) once, from js/app.js. */
 (() => {
   'use strict';
@@ -8,9 +8,11 @@
   const _ = NpI18n.t;
 
   // the app's own parts this one uses (js/app.js), given by init
-  let $, editor, workspace, exec, selectNode, replaceUndoable, updateCtxBar, restoreSelection, currentRange, promptDialog, toast, escapeHtml, uid, clamp;
+  let $, editor, workspace, exec, afterEdit, selectNode, replaceUndoable, updateCtxBar, restoreSelection, currentRange, promptDialog, toast, escapeHtml, uid, clamp;
 
   let selectedImage = null;
+  // the picture whose text is being read, if one is
+  let reading = null;
   let frame = null;
 
   function selectImage(img) {
@@ -109,6 +111,37 @@
     setImage(img, (c) => c.setAttribute('alt', v));
   }
 
+  // Read text: the picture's text goes in as paragraphs after the line
+  // the picture is on (in its list item or table cell, if it is in one),
+  // in one step Undo takes back. The empty paragraph first keeps the line
+  // with the picture as it was: Chrome and Safari otherwise join the first
+  // paragraph of the text onto it.
+  async function readText(img) {
+    if (reading) return;
+    reading = img;
+    updateCtxBar();
+    try {
+      const paras = await NpPdf.readPicture(img, editor.lang);
+      if (!editor.contains(img)) return;
+      if (!paras.length) { toast(_('No text was found in this picture.')); return; }
+      const line = img.parentNode.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,pre,blockquote,div');
+      const r = document.createRange();
+      if (line && line !== editor && editor.contains(line)) { r.selectNodeContents(line); r.collapse(false); } else { r.setStartAfter(img); r.collapse(true); }
+      hideImageFrame();
+      editor.focus({ preventScroll: true });
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+      document.execCommand('insertHTML', false, '<p><br></p>' + paras.map((t) => '<p>' + escapeHtml(t) + '</p>').join(''));
+      afterEdit();
+    } catch (e) {
+      toast(e.message || _('The text could not be read.'));
+    } finally {
+      reading = null;
+      updateCtxBar();
+    }
+  }
+
   async function imageUrlDialog() {
     restoreSelection();
     const range = currentRange();
@@ -121,7 +154,7 @@
   }
 
   function init(a) {
-    ({ $, editor, workspace, exec, selectNode, replaceUndoable, updateCtxBar, restoreSelection, currentRange, promptDialog, toast, escapeHtml, uid, clamp } = a);
+    ({ $, editor, workspace, exec, afterEdit, selectNode, replaceUndoable, updateCtxBar, restoreSelection, currentRange, promptDialog, toast, escapeHtml, uid, clamp } = a);
     frame = $('#img-frame');
     window.addEventListener('resize', () => { positionImageFrame(); });
     $('#img-handle').addEventListener('pointerdown', (e) => {
@@ -163,5 +196,5 @@
     workspace.addEventListener('scroll', () => { if (selectedImage) positionImageFrame(); }, { passive: true });
   }
 
-  window.NpPicture = { init, selectImage, hideImageFrame, positionImageFrame, setImage, insertImageFile, editAlt, imageUrlDialog, selected: () => selectedImage };
+  window.NpPicture = { init, selectImage, hideImageFrame, positionImageFrame, setImage, insertImageFile, editAlt, imageUrlDialog, readText, reading: () => reading, selected: () => selectedImage };
 })();

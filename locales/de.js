@@ -727,5 +727,11 @@ NpI18n.add({
   "Download a copy": "Kopie herunterladen",
   "Try again": "Noch einmal versuchen",
   "Up to about 10,000 words a day (fewer in some languages).": "Bis zu etwa 10.000 Wörter am Tag (in manchen Sprachen weniger).",
-  "You’ve used today’s share of the online translator. It starts again at midnight UTC; Noteshack’s own translator, on this computer, still works.": "Sie haben Ihren heutigen Anteil am Online-Übersetzer aufgebraucht. Um Mitternacht (UTC) geht es wieder; der eigene Übersetzer von Noteshack auf diesem Computer funktioniert weiterhin."
+  "You’ve used today’s share of the online translator. It starts again at midnight UTC; Noteshack’s own translator, on this computer, still works.": "Sie haben Ihren heutigen Anteil am Online-Übersetzer aufgebraucht. Um Mitternacht (UTC) geht es wieder; der eigene Übersetzer von Noteshack auf diesem Computer funktioniert weiterhin.",
+  "Read text": "Text lesen",
+  "Reading…": "Wird gelesen…",
+  "Put the text in this picture into the document, below it": "Fügt den Text dieses Bildes darunter ins Dokument ein",
+  "No text was found in this picture.": "In diesem Bild wurde kein Text gefunden.",
+  "The text could not be read.": "Der Text konnte nicht gelesen werden.",
+  "This picture comes from another website, so its text cannot be read here.": "Dieses Bild stammt von einer anderen Website, daher kann sein Text hier nicht gelesen werden."
 });

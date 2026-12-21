@@ -144,7 +144,13 @@ problem, Storage, About), and `pdf.js` the same way. Translation and files
 stay in `app.js`: they use 30–40 of its names. A table is read by its
 grid, `NpTables.grid(table)` (v84): the table tools, the Word export and
 the Markdown export all use it, never a cell's place in its row, so cells
-spanning rows and columns stay in line (`tests/tables.spec.mjs`). Deleting
+spanning rows and columns stay in line (`tests/tables.spec.mjs`). **Read text** on a picture (v86, `readText`
+in `picture.js`) reads it with the scans' readers (`NpPdf.readPicture`:
+drawn up to 3× for small letters, dark areas turned dark on light first,
+lines joined into paragraphs unless the next line's first word would have
+fitted) and puts the text below the picture's line after an empty
+paragraph (without it Chrome and Safari join the first paragraph onto
+that line), in one Undo step (`tests/picture-text.spec.mjs`). Deleting
 a row or column takes all the cell covers, as Word does; merging and
 splitting cells is not there yet. A new file goes into
 `index.html`, `sw.js`'s list and its release number like the rest.
@@ -317,7 +323,11 @@ out in the browser, nothing sent:
    (v85). Tick them off there as they land.
 1. Later, only if asked: translation with your own key (DeepL, Google…); a
    Buy Me a Coffee link.
-2. Reading a scan in WebKit once found no text (not seen again). A test
+2. **WebKit, a stored record failing its own check** (found December 2026,
+   on v85 too): `images.spec.mjs` "a two-page TIFF…" fails about 1 run in 8
+   in WebKit with "scan-2pages: not accepted" from the end-of-test records
+   check. A stored document that `records.js` rejects could be left out:
+   find which field and why. Reading a scan in WebKit once found no text (not seen again). A test
    that fails has a cause: find it (the "4 documents instead of 3" failure
    was a real bug, typing straight after New, found by slowing the CPU).
 3. The app's translations have not been checked by native speakers, and

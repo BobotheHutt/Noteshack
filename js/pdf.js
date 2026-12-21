@@ -2469,6 +2469,98 @@
     return { lines, rules };
   }
 
+  // Light letters on a dark ground (a screenshot in dark mode, a coloured
+  // bar or button) turned dark on light, in place, as the readers and
+  // withoutRules expect: each part of the picture goes by how dark it is
+  // around there, in squares of about two letters, so a dark bar in a light
+  // window turns and the rest stays.
+  function darkOnLight(px, W, H, cell) {
+    const cw = Math.ceil(W / cell);
+    const ch = Math.ceil(H / cell);
+    const sum = new Float64Array(cw * ch);
+    const n = new Uint32Array(cw * ch);
+    for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) {
+      const i = (y * W + x) * 4;
+      const j = ((y / cell) | 0) * cw + ((x / cell) | 0);
+      sum[j] += px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+      n[j]++;
+    }
+    // with the squares around it, so a letter's own ink does not decide
+    const dark = new Uint8Array(cw * ch);
+    let any = false;
+    for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
+      let s = 0;
+      let m = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const x = cx + dx;
+        const y = cy + dy;
+        if (x < 0 || y < 0 || x >= cw || y >= ch) continue;
+        s += sum[y * cw + x];
+        m += n[y * cw + x];
+      }
+      if (m && s / m < 110) { dark[cy * cw + cx] = 1; any = true; }
+    }
+    if (!any) return;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (!dark[((y / cell) | 0) * cw + ((x / cell) | 0)]) continue;
+      const i = (y * W + x) * 4;
+      px[i] = 255 - px[i];
+      px[i + 1] = 255 - px[i + 1];
+      px[i + 2] = 255 - px[i + 2];
+    }
+  }
+
+  // The text in a picture in a text document (a screenshot, a photo of a
+  // page), read by the same readers as scans, as paragraphs of plain text.
+  // Small letters read better made larger, so the picture is drawn up to
+  // three times its size. Lines Tesseract puts in one paragraph are joined,
+  // except after a line that stops short of the others by more than the
+  // next line's first word (an item of a list, a short last line): it was
+  // ended there on purpose, so it ends a paragraph.
+  async function readPicture(img, code) {
+    const w0 = img.naturalWidth;
+    const h0 = img.naturalHeight;
+    if (!w0 || !h0) throw new Error(_('That image could not be read.'));
+    const k = Math.min(3, 3400 / Math.max(w0, h0));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w0 * k));
+    c.height = Math.max(1, Math.round(h0 * k));
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    let px;
+    // a picture shown from another website: the browser keeps its pixels from the page
+    try { px = g.getImageData(0, 0, c.width, c.height).data; } catch (e) { throw new Error(_('This picture comes from another website, so its text cannot be read here.')); }
+    darkOnLight(px, c.width, c.height, Math.max(8, Math.round(16 * k)));
+    const lang = readLangOf(code) || 'eng';
+    const clean = withoutRules(c, px);
+    const worker = await getOcr(lang);
+    const { data } = await worker.recognize(clean);
+    const lines = data.lines || [];
+    const sure = await carefulLines(lines, clean, lang);
+    const better = new Map(lines.map((l, i) => [l, sure[i]]));
+    const groups = (data.paragraphs || []).length ? data.paragraphs.map((p) => p.lines || []) : lines.map((l) => [l]);
+    const out = [];
+    for (const group of groups) {
+      const ls = group.map((l) => better.get(l) || l).filter((l) => l.confidence >= 35 && (l.text || '').trim());
+      if (!ls.length) continue;
+      const right = Math.max(...ls.map((l) => l.bbox.x1));
+      const widths = ls.flatMap((l) => (l.words || []).filter((w) => (w.text || '').trim()).map((w) => (w.bbox.x1 - w.bbox.x0) / w.text.trim().length)).sort((a, b) => a - b);
+      const letter = widths.length ? widths[widths.length >> 1] : 10;
+      let para = [];
+      ls.forEach((l, i) => {
+        para.push(l.text.replace(/\s+/g, ' ').trim());
+        // the next line's first word would have fitted on this one: it ended here on purpose
+        const next = ls[i + 1];
+        const first = next && (next.words || []).find((w) => (w.text || '').trim());
+        const room = first ? first.bbox.x1 - first.bbox.x0 + letter : letter * 4;
+        if (!next || right - l.bbox.x1 > room) { out.push(para.join(' ')); para = []; }
+      });
+    }
+    return out;
+  }
+
   // Which way a scanned page has to turn to read upright: 0, 90, 180 or 270
   // degrees clockwise. Lines of text make a far more uneven profile across
   // them than along them, which tells upright-or-upside-down from sideways;
@@ -6050,6 +6142,8 @@
     rotateCurrent: (dir) => { const c = currentPage(); if (c) rotatePage(c.entry.uid, dir); },
     deleteCurrent: () => { const c = currentPage(); if (c) deletePage(c.entry.uid); },
     insertBlank,
+    // the text in a picture of a text document, as paragraphs (js/picture.js)
+    readPicture,
     ocr: (scope) => (scope === 'current' ? (currentPage() && clickRead(currentPage(), -1, -1)) : setReadAll(true)),
     readAll: (on) => setReadAll(on),
     convert: convertCurrent,
