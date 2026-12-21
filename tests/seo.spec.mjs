@@ -47,3 +47,46 @@ test('the sitemap lists the pages, and robots.txt points to it', async () => {
   for (const u of urls) expect(fs.existsSync(u.replace('https://noteshack.org/', '') || 'index.html')).toBe(true);
   expect(fs.readFileSync('robots.txt', 'utf8')).toContain('Sitemap: https://noteshack.org/sitemap.xml');
 });
+
+// Installing it: the icons phones and computers use, at the sizes they claim
+test('the home-screen icons and install screenshots are there, as the manifest says', async ({ app: p }) => {
+  const m = JSON.parse(fs.readFileSync('manifest.webmanifest', 'utf8'));
+  expect(m.id).toBe('./');
+  const pngSize = (f) => { const b = fs.readFileSync(f); return b.readUInt32BE(16) + 'x' + b.readUInt32BE(20); };
+  for (const i of [...m.icons, ...m.screenshots].filter((i) => i.type === 'image/png')) expect(pngSize(i.src), i.src).toBe(i.sizes);
+  const icon = (size, purpose) => m.icons.find((i) => i.sizes === size && i.type === 'image/png' && i.purpose === purpose);
+  expect(icon('192x192', 'any')).toBeTruthy();
+  expect(icon('512x512', 'any')).toBeTruthy();
+  expect(icon('512x512', 'maskable')).toBeTruthy();
+  expect(m.screenshots.map((s) => s.form_factor).sort()).toEqual(['narrow', 'wide']);
+  // what the page links for iPhone and iPad
+  const apple = await p.evaluate(() => [document.querySelector('link[rel="apple-touch-icon"]').getAttribute('href'), document.querySelector('meta[name="apple-mobile-web-app-title"]').content]);
+  expect(apple).toEqual(['apple-touch-icon.png', 'Noteshack']);
+  expect(pngSize('apple-touch-icon.png')).toBe('180x180');
+  // looked at pixel by pixel: the iPhone's has no see-through corners; the
+  // maskable one has only its blue outside the middle circle a launcher keeps
+  const seen = await p.evaluate(async (files) => {
+    const out = {};
+    for (const f of files) {
+      const img = new Image();
+      img.src = f;
+      await img.decode();
+      const c = new OffscreenCanvas(img.width, img.height);
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, img.width, img.height).data;
+      const [r0, g0, b0] = d;
+      let clear = 0, outside = 0;
+      for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) {
+        const k = (y * img.width + x) * 4;
+        if (d[k + 3] < 255) clear++;
+        const dist = Math.hypot(x + 0.5 - img.width / 2, y + 0.5 - img.height / 2);
+        if (dist > img.width * 0.4 && Math.abs(d[k] - r0) + Math.abs(d[k + 1] - g0) + Math.abs(d[k + 2] - b0) > 12) outside++;
+      }
+      out[f] = { clear, outside };
+    }
+    return out;
+  }, ['apple-touch-icon.png', 'icon-maskable-512.png']);
+  expect(seen['apple-touch-icon.png'].clear).toBe(0);
+  expect(seen['icon-maskable-512.png']).toEqual({ clear: 0, outside: 0 });
+});

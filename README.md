@@ -253,10 +253,11 @@ worker/                Noteshack's online service (api.noteshack.org), a Cloudfl
 vendor/                the libraries (see vendor/README.md), with their licenses; loaded only when needed
 tools/                 the upload scripts for the translation models and the Noto fonts, the online translator's deploy script,
                        test-setup.py (the tests' fonts and models, where the network cannot reach them); phrases.mjs lists the phrases the code uses;
-                       docx-compare.mjs checks how a Word file is laid out against LibreOffice
+                       docx-compare.mjs checks how a Word file is laid out against LibreOffice; app-icons.mjs draws the icons and install screenshots
 js/icons.js            toolbar icons
 sw.js                  offline support
 manifest.webmanifest   app install details
+icon-*.png, apple-touch-icon.png, screenshot-*.png   home-screen icons and install screenshots (tools/app-icons.mjs)
 AUDIT.md               audits: the first version, and the app as released
 LICENSE                the MIT License, for this project's own code
 CLAUDE.md              notes for an AI assistant working on the code: releasing, secrets, open work

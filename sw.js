@@ -11,11 +11,12 @@
    answered only by an exact match, so a page never runs with an older
    release's code. A library is fetched with VENDOR added to its address, so
    no cache on the way (Cloudflare's) can hand back an older copy. */
-const CACHE = 'noteshack-v80';
+const CACHE = 'noteshack-v81';
 const VENDOR = 'noteshack-vendor-11';
 // what the page loads, as it asks for it (tests/release.spec.mjs checks the list)
 const V = '?v=' + CACHE.slice('noteshack-v'.length);
-const ASSETS = ['./', './icon.svg', './manifest.webmanifest'].concat([
+// (the install screenshots are left out: only the install dialog shows them)
+const ASSETS = ['./', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './manifest.webmanifest'].concat([
   'styles.css', 'js/boot.js', 'js/i18n.js', 'locales/es.js', 'locales/fr.js', 'locales/de.js', 'locales/pt.js', 'locales/it.js',
   'js/icons.js', 'js/sanitize.js', 'js/markdown.js', 'js/zip.js', 'js/docx.js', 'js/store.js', 'js/records.js', 'js/protect.js',
   'js/qpdf-worker.js', 'js/fonts.js', 'js/lang.js', 'js/device.js', 'js/spell.js', 'js/spellworker.js', 'js/remote.js',

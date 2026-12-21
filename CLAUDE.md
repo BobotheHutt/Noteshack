@@ -78,7 +78,8 @@ translator, reports) stand it in with `page.route`, and need
 `index.html`'s head has the title, description, canonical address, link-card
 tags (`share.png`, 1200 × 630) and schema.org data (the site's name, also
 written "Note Shack", and the app); a blank unnamed document
-keeps that title in the tab. `about.html` is a plain page saying what the app
+keeps that title in the tab. The home-screen icons and install screenshots are drawn by
+`tools/app-icons.mjs` (re-run it when the logo or the app's look changes). `about.html` is a plain page saying what the app
 does, for people and search engines (update it, and `sitemap.xml`'s dates,
 when features change). `robots.txt` points to the sitemap; Cloudflare adds
 its own content signals in front of it. `tests/seo.spec.mjs` checks them.
@@ -250,8 +251,8 @@ out in the browser, nothing sent:
 0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69), #4 (v70),
    #2 (v71), #6 (v72), #1 (v73), #7 (v74), #8 (v75), #9 and #10 (v76),
    #11 (v77), #12 (v78), #13 (v79) are done, and the first improvement,
-   accessibility (v80). Next, one at a time with the owner agreeing each plan,
-   the other improvements in this order: home-screen icons, the
+   accessibility (v80), home-screen icons (v81). Next, one at a time with the
+   owner agreeing each plan, the other improvements in this order: the
    clickjacking header, workflows, loading, tidying `app.js`. Found along the way, not yet planned: editing a table
    with cells spanning rows (insert/delete row or column work by cell, not
    by grid), and an opened right-to-left Word file's indents shown on the
