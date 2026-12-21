@@ -234,8 +234,8 @@ out in the browser, nothing sent:
 ## Open work
 
 0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69), #4 (v70),
-   #2 (v71), #6 (v72), #1 (v73), #7 (v74), #8 (v75), #9 and #10 (v76) are
-   done. Next, one at a time with the owner agreeing each plan: 11–13, then
+   #2 (v71), #6 (v72), #1 (v73), #7 (v74), #8 (v75), #9 and #10 (v76),
+   #11 (v77) are done. Next, one at a time with the owner agreeing each plan: 12–13, then
    the improvements. Found along the way, not yet planned: editing a table
    with cells spanning rows (insert/delete row or column work by cell, not
    by grid), and an opened right-to-left Word file's indents shown on the

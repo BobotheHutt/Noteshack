@@ -11,25 +11,33 @@
   const RE = {
     blank: /^\s*$/,
     fence: /^\s{0,3}(```+|~~~+)\s*([\w+-]*)\s*$/,
-    heading: /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/,
+    // a closing run of #s counts only after a space ("# C#" is a heading "C#")
+    heading: /^\s{0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/,
     hr: /^\s{0,3}([-*_])(\s*\1){2,}\s*$/,
     quote: /^\s{0,3}>/,
     item: /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/,
     tableSep: /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/
   };
 
+  // Inline Markdown. What must not be read further (code, an escaped
+  // character, a link's or picture's address) is set aside first, left to
+  // right, and put back at the end.
   function inline(src) {
     const keep = [];
     const stash = (html) => '\u0000' + (keep.push(html) - 1) + '\u0000';
-    let s = src;
-    s = s.replace(/\\([\\`*_{}[\]()#+\-.!|~>])/g, (_, c) => stash(esc(c)));
-    s = s.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, t, c) => stash('<code>' + esc(c.trim()) + '</code>'));
+    let s = src.replace(/\u0000/g, '');
+    // an escaped character, or code: its contents exactly as written (one
+    // space each side, there to set off a backtick, taken away)
+    s = s.replace(/\\([\\`*_{}[\]()#+\-.!|~<>=])|(?<!`)(`+)([\s\S]*?[^`])\2(?!`)/g, (_, e, t, c) =>
+      stash(e != null ? esc(e) : '<code>' + esc(/^ [\s\S]*\S[\s\S]* $/.test(c) ? c.slice(1, -1) : c) + '</code>'));
     s = s.replace(/<(https?:\/\/[^\s>]+)>/g, (_, u) => stash('<a href="' + esc(u) + '">' + esc(u) + '</a>'));
+    // superscript and subscript, the only HTML read (Noteshack writes them so)
+    s = s.replace(/<(sup|sub)>([\s\S]*?)<\/\1>/gi, (_, tag, inner) => stash('<' + tag.toLowerCase() + '>') + inner + stash('</' + tag.toLowerCase() + '>'));
     s = esc(s);
     s = s.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\s*\)/g,
       (_, alt, url) => stash('<img src="' + url + '" alt="' + alt + '">'));
-    s = s.replace(/\[([^\]]+)\]\(\s*([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\s*\)/g, (_, text, url) => '<a href="' + url + '">' + text + '</a>');
-    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<]+[^\s<.,;:!?)'"])/g, (_, pre, url) => pre + '<a href="' + url + '">' + url + '</a>');
+    s = s.replace(/\[([^\]]+)\]\(\s*([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\s*\)/g, (_, text, url) => stash('<a href="' + url + '">') + text + stash('</a>'));
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<\u0000]+[^\s<\u0000.,;:!?)'"])/g, (_, pre, url) => pre + stash('<a href="' + url + '">' + url + '</a>'));
     s = s.replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/(^|[^\w])__(?=\S)([\s\S]*?\S)__(?!\w)/g, '$1<strong>$2</strong>');
     s = s.replace(/(^|[^*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?!\*)/g, '$1<em>$2</em>');
@@ -131,7 +139,7 @@
       }
       if ((m = line.match(RE.heading))) {
         const n = m[1].length;
-        html += '<h' + n + '>' + inline(m[2]) + '</h' + n + '>';
+        html += '<h' + n + '>' + inline(m[2] || '') + '</h' + n + '>';
         i++;
         continue;
       }
@@ -184,7 +192,20 @@
 
   const BLOCK = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'PRE', 'TABLE', 'HR']);
 
-  const mdEscape = (s) => s.replace(/([\\`*_[\]])/g, '\\$1');
+  // Text as Markdown: what would otherwise be read as formatting escaped
+  // (every character escaped here is one inline() reads back)
+  const mdEscape = (s) => s.replace(/([\\`*_[\]~])/g, '\\$1').replace(/<(?=[A-Za-z/!?])/g, '\\<');
+  // the start of each line: what would begin a heading, quote, list or line
+  const lineStarts = (s) => s
+    .replace(/^( *)(#{1,6}(?=[ \t]|$)|>|[-+](?=[ \t]|$)|-(?=[ \t]*-[ \t]*-[ \t-]*$)|=(?=[=\t ]*$))/gm, (_, sp, x) => sp + '\\' + x)
+    .replace(/^( *\d{1,9})([.)])(?=[ \t]|$)/gm, '$1\\$2');
+  // code: enough backticks round it to hold the ones inside
+  const codeSpan = (c) => {
+    const tick = '`'.repeat(Math.max(0, ...(c.match(/`+/g) || []).map((r) => r.length)) + 1);
+    return tick + (/^[`\s]|[`\s]$/.test(c) && /\S/.test(c) ? ' ' + c + ' ' : c) + tick;
+  };
+  // a link's address, its spaces and brackets encoded
+  const mdUrl = (u) => u.replace(/ /g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29');
 
   function wrap(inner, mark) {
     const m = inner.match(/^(\s*)([\s\S]*?)(\s*)$/);
@@ -208,10 +229,10 @@
     const el = node;
     const tag = el.tagName;
     if (tag === 'BR') return '  \n';
-    if (tag === 'IMG') return '![' + (el.getAttribute('alt') || '').replace(/[[\]]/g, '') + '](' + el.getAttribute('src') + ')';
-    if (tag === 'CODE') return '`' + el.textContent + '`';
+    if (tag === 'IMG') return '![' + (el.getAttribute('alt') || '').replace(/[[\]]/g, '') + '](' + mdUrl(el.getAttribute('src') || '') + ')';
+    if (tag === 'CODE') return codeSpan(el.textContent);
     let inner = Array.from(el.childNodes).map(inlineMd).join('');
-    if (tag === 'A' && el.getAttribute('href')) return '[' + inner + '](' + el.getAttribute('href').replace(/\)/g, '%29') + ')';
+    if (tag === 'A' && el.getAttribute('href')) return '[' + inner + '](' + mdUrl(el.getAttribute('href')) + ')';
     if (tag === 'SUP' || tag === 'SUB') return '<' + tag.toLowerCase() + '>' + inner + '</' + tag.toLowerCase() + '>';
     if (isStrike(el)) inner = wrap(inner, '~~');
     if (isItalic(el)) inner = wrap(inner, '*');
@@ -237,7 +258,7 @@
         else if (c.nodeType === 1 && BLOCK.has(c.tagName)) text.push(Array.from(c.childNodes).map(inlineMd).join(''));
         else text.push(inlineMd(c));
       }
-      out.push(pad + marker + text.join(' ').replace(/ {2}\n/g, ' ').trim());
+      out.push(pad + marker + lineStarts(text.join(' ').replace(/ {2}\n/g, ' ').trim()));
       out.push(...nested);
     }
     return out.join('\n');
@@ -256,15 +277,20 @@
     let buf = [];
     const flush = () => {
       const s = buf.map(inlineMd).join('').replace(/ {2}\n$/, '');
-      if (s.trim()) parts.push(s.trim());
+      if (s.trim()) parts.push(lineStarts(s.trim()));
       buf = [];
     };
     for (const node of container.childNodes) {
       if (node.nodeType !== 1 || !BLOCK.has(node.tagName)) { buf.push(node); continue; }
       flush();
       const tag = node.tagName;
-      if (/^H[1-6]$/.test(tag)) parts.push('#'.repeat(+tag[1]) + ' ' + Array.from(node.childNodes).map(inlineMd).join('').trim());
-      else if (tag === 'PRE') parts.push('```\n' + node.textContent.replace(/\n$/, '') + '\n```');
+      if (/^H[1-6]$/.test(tag)) parts.push('#'.repeat(+tag[1]) + ' ' + Array.from(node.childNodes).map(inlineMd).join('').trim().replace(/#$/, '\\#'));
+      else if (tag === 'PRE') {
+        // a fence longer than any run of backticks inside
+        const code = node.textContent.replace(/\n$/, '');
+        const fence = '`'.repeat(Math.max(3, ...(code.match(/`+/g) || []).map((r) => r.length + 1)));
+        parts.push(fence + '\n' + code + '\n' + fence);
+      }
       else if (tag === 'BLOCKQUOTE') {
         const inner = blocks(node);
         if (NpSanitize.isIndentQuote(node)) parts.push(inner);
