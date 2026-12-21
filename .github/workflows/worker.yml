@@ -41,6 +41,17 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://api.noteshack.org/report -H 'origin: https://noteshack.org' -H 'content-type: application/json' -d '{"what":""}')
           echo "empty report: $code"
           test "$code" = 400
+      # the site (GitHub Pages, behind Cloudflare) cannot be framed by other
+      # sites: a Response Header Transform Rule in Cloudflare adds these
+      # headers, as a page cannot set frame-ancestors itself (CLAUDE.md)
+      - name: Check the site refuses other sites' frames
+        run: |
+          for u in https://noteshack.org/ https://noteshack.org/about.html; do
+            h=$(curl -sI "$u" | tr -d '\r')
+            echo "$u"; echo "$h" | grep -i -e '^content-security-policy' -e '^x-frame-options' || true
+            echo "$h" | grep -qi "^content-security-policy: frame-ancestors 'self'$" || exit 1
+            echo "$h" | grep -qi '^x-frame-options: SAMEORIGIN$' || exit 1
+          done
       - name: Send a test report
         if: ${{ inputs.test_report }}
         run: |

@@ -13,6 +13,7 @@ privacy promises, the file list and the credits; read the part you need.
 | Online translator, problem reports | Cloudflare Worker `noteshack-api` at `api.noteshack.org` (`worker/index.js`). Deployed by `.github/workflows/worker.yml` on a push to `main` that touches `worker/`, then checked live. Translates with Google's Gemma 4 (`@cf/google/gemma-4-26b-a4b-it`, Apache 2.0), M2M-100 standing in as plain text when it fails. Translating stops for the day (until midnight UTC) at **$1** of Workers AI, counted in millionths of a dollar from the models' own token counts in the Durable Object `Budget`, and for each visitor (IPv4 address or IPv6 /64) at **1 cent** (v72: kept as a hash with a daily key, deleted at midnight UTC; the app calls it "about 10,000 words a day (fewer in some languages)", not money, on purpose): the account is on Workers Paid, so past the free allowance it is billed, not stopped. |
 | Cloudflare account | `c047d9e1fea222a9db788c3e9a79cc37`, on **Workers Paid** (shared with another project). |
 | Analytics | Cloudflare Web Analytics, added to the page by Cloudflare; allowed in the CSP. |
+| Framing | A Cloudflare Response Header Transform Rule ("Noteshack: no framing by other sites", hostname noteshack.org) sets `Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` (a page cannot set frame-ancestors itself; `'self'` as printing frames the app's own page). The Online service workflow's live check fails without them. |
 
 ## Secrets (none in the repo, none in chat)
 
@@ -51,8 +52,9 @@ is ready.
 3. Commit and push straight to `main`. When the change could behave
    differently in Firefox or Safari (editing, undo, selection, layout), push
    it to the work branch first and run Tests there (step 5, with the branch
-   as the ref): only Chromium runs here, and every failed run emails the
-   owner. `main` gets it once that run is green.
+   as the ref), after running the affected tests here in Firefox and WebKit
+   too (every failed run on GitHub emails the owner). `main` gets it once
+   that run is green.
 4. Check it is live: `https://noteshack.org/sw.js` shows the new `CACHE`.
 5. GitHub runs no tests on a push. When the change touches the browser
    side (not only `worker/` or `tools/`), start Actions → Tests by hand with
@@ -63,13 +65,18 @@ is ready.
 
 ### Tests on this machine
 
+This session's environment ("Noteshack", personal) installs Playwright's
+Firefox and WebKit in its setup script, so all three browsers run here: run
+the affected tests in all three before a Tests run on GitHub, which then
+only confirms.
+
 ```
 npm install
 python3 tools/test-setup.py           # fonts and models into tests/.fixtures/ (not committed)
 NOTESHACK_FONTS=tests/.fixtures/fontsource npx playwright test tests/<affected>.spec.mjs --project=chromium
 ```
 
-Only Chromium is installed here. Tests that use the online service (the
+Run with `--project=firefox --project=webkit` for the other two. Tests that use the online service (the
 translator, reports) stand it in with `page.route`, and need
 `serviceWorkers: 'block'` for WebKit.
 
