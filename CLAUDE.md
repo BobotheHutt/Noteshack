@@ -320,14 +320,13 @@ out in the browser, nothing sent:
    loading the big files later was measured and left out), tidying `app.js`
    (v83). The audit is finished. Found along the way and done: editing a
    table with cells spanning rows or columns (v84), right-to-left indents
-   (v85). Tick them off there as they land.
+   (v85). Tick them off there as they land. The end-of-test records check
+   (`tests/helpers.mjs`) reads documents and their files in one transaction:
+   read apart, a save in between showed "not accepted" (WebKit, December
+   2026; the app's own reads go document first, then file, which is safe).
 1. Later, only if asked: translation with your own key (DeepL, Google…); a
    Buy Me a Coffee link.
-2. **WebKit, a stored record failing its own check** (found December 2026,
-   on v85 too): `images.spec.mjs` "a two-page TIFF…" fails about 1 run in 8
-   in WebKit with "scan-2pages: not accepted" from the end-of-test records
-   check. A stored document that `records.js` rejects could be left out:
-   find which field and why. Reading a scan in WebKit once found no text (not seen again). A test
+2. Reading a scan in WebKit once found no text (not seen again). A test
    that fails has a cause: find it (the "4 documents instead of 3" failure
    was a real bug, typing straight after New, found by slowing the CPU).
 3. The app's translations have not been checked by native speakers, and

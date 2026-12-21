@@ -117,10 +117,12 @@ export const test = base.extend({
       if (typeof NpRecords === 'undefined' || !location.pathname.endsWith('/')) return [];
       const db = await new Promise((r) => { const q = indexedDB.open('notepad-online'); q.onsuccess = () => r(q.result); q.onerror = () => r(null); });
       if (!db || !db.objectStoreNames.contains('sources')) { if (db) db.close(); return []; }
-      const all = (s) => new Promise((r) => { const q = db.transaction(s).objectStore(s).getAll(); q.onsuccess = () => r(q.result); });
-      const keys = await new Promise((r) => { const q = db.transaction('sources').objectStore('sources').getAllKeys(); q.onsuccess = () => r(q.result); });
-      const srcs = await all('sources');
-      const docs = await all('docs');
+      // one transaction, so documents and their files are seen as of one moment
+      // (a document and its file are stored together; read apart, a save
+      // between the two reads showed a document without its file)
+      const tx = db.transaction(['docs', 'sources']);
+      const get = (q) => new Promise((r) => { q.onsuccess = () => r(q.result); });
+      const [keys, srcs, docs] = await Promise.all([get(tx.objectStore('sources').getAllKeys()), get(tx.objectStore('sources').getAll()), get(tx.objectStore('docs').getAll())]);
       db.close();
       const out = [];
       for (const d of docs) {
