@@ -6006,11 +6006,14 @@
         await new Promise((r) => { navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }); setTimeout(r, 10000); });
         if (!navigator.serviceWorker.controller) return false;
       }
+      // stopped cleanly as the page goes away (the next visit carries on)
+      const leaving = new AbortController();
+      window.addEventListener('pagehide', () => leaving.abort(), { once: true });
       for (const [path] of OFFLINE_KIT) {
-        if (kitPref() === 'off') return false;
+        if (kitPref() === 'off' || leaving.signal.aborted) return false;
         if (await kitHas(path)) continue;
         await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 3000 }) : setTimeout(r, 200)));
-        const res = await fetch(vendorUrl(path));
+        const res = await fetch(vendorUrl(path), { signal: leaving.signal });
         if (!res.ok) return false;
         await res.arrayBuffer();
       }
