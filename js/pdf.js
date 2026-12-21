@@ -6002,9 +6002,10 @@
     return keeping || (keeping = (async () => {
       if (!('serviceWorker' in navigator) || !('caches' in window)) return false;
       await navigator.serviceWorker.ready;
+      // a first visit is taken over once the offline cache has started
+      // (sw.js claims it), however long that takes on a busy device
       if (!navigator.serviceWorker.controller) {
-        await new Promise((r) => { navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }); setTimeout(r, 10000); });
-        if (!navigator.serviceWorker.controller) return false;
+        await new Promise((r) => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }));
       }
       // stopped cleanly as the page goes away (the next visit carries on)
       const leaving = new AbortController();
@@ -6012,7 +6013,7 @@
       for (const [path] of OFFLINE_KIT) {
         if (kitPref() === 'off' || leaving.signal.aborted) return false;
         if (await kitHas(path)) continue;
-        await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 3000 }) : setTimeout(r, 200)));
+        await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 500 }) : setTimeout(r, 200)));
         const res = await fetch(vendorUrl(path), { signal: leaving.signal });
         if (!res.ok) return false;
         await res.arrayBuffer();

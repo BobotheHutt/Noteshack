@@ -152,7 +152,9 @@ test.describe('the PDF tools offline', () => {
   // Firefox from using the offline cache at all
   test.use({ fontStandIn: false });
   const kit = (p) => p.evaluate(() => NpPdf.offline.state());
-  const kept = (p) => expect.poll(async () => (await kit(p)).kept, { timeout: 90000, intervals: [1000] }).toBe(true);
+  // (a failure shows how far it got, and whether the offline cache had the page)
+  const kept = (p) => expect.poll(async () => ({ ...(await kit(p)), controlled: await p.evaluate(() => !!navigator.serviceWorker.controller) }),
+    { timeout: 90000, intervals: [1000] }).toMatchObject({ kept: true });
   // open a PDF with no connection, from a page loaded with none
   async function openOffline(p, context, names) {
     await context.setOffline(true);
