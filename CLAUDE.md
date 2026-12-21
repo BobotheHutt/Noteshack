@@ -128,7 +128,9 @@ it, and so does Noteshack).
 - **Online**: the app sends each paragraph with its formatting as numbered
   tags (`<x1>…</x1>`, `<x2/>`); Gemma translates up to 12 paragraphs at a
   time, in JSON mode with thinking off, and the app puts the elements back
-  (or the plain text, if the tags came back muddled). Compared with M2M-100
+  (or the plain text, if the tags came back muddled). A paragraph over
+    2,000 characters (the Worker's limit) goes in pieces cut by `cutLong`
+    and joined back with what stood between them. Compared with M2M-100
   on ten pairs before the switch: better in each, tags kept, 1–2 s a group,
   about $0.001 per 1,000 words.
 
@@ -235,7 +237,7 @@ out in the browser, nothing sent:
 
 0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69), #4 (v70),
    #2 (v71), #6 (v72), #1 (v73), #7 (v74), #8 (v75), #9 and #10 (v76),
-   #11 (v77) are done. Next, one at a time with the owner agreeing each plan: 12–13, then
+   #11 (v77), #12 (v78) are done. Next, one at a time with the owner agreeing each plan: 13, then
    the improvements. Found along the way, not yet planned: editing a table
    with cells spanning rows (insert/delete row or column work by cell, not
    by grid), and an opened right-to-left Word file's indents shown on the

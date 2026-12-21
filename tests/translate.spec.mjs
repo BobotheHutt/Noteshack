@@ -355,3 +355,52 @@ test('on a small device, a long document is flagged where the translator is chos
   await expect(warn).toBeHidden();
   expect(await p.evaluate(() => NpDevice.warnSlow)).toBe(false);
 });
+
+test('online: a long paragraph goes in pieces and comes back whole, formatting and spacing kept', async ({ app: p }) => {
+  const sent = [];
+  // the stand-in hands back each piece as it came (as a translation would,
+  // tags kept), and remembers what it was sent
+  await p.route('https://api.noteshack.org/translate', async (route) => {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const q = route.request().postDataJSON();
+    sent.push(...q.texts);
+    return route.fulfill({ status: 200, headers: Object.assign({ 'content-type': 'application/json' }, cors), body: JSON.stringify({ texts: q.texts }) });
+  });
+  const sentence = (i) => 'Sentence number ' + i + ' says a little more about the meeting.';
+  const words = (from, to) => Array.from({ length: to - from }, (_, i) => sentence(from + i)).join(' ');
+  // bold running across where the first cut falls (about 1,800 characters)
+  const long = words(0, 30) + ' <b>' + words(30, 50) + '</b> ' + words(50, 90);
+  // no full stops at all: cut only between words
+  const run = Array.from({ length: 450 }, (_, i) => 'word' + i).join(' ');
+  const plain = (h) => h.replace(/<[^>]+>/g, '');
+  const bold = plain(words(30, 50));
+
+  for (const [into, joins] of [['French', ' '], ['Japanese', '']]) {
+    await openHtml(p, 'Long.html', '<p>' + long + '</p><p>' + run + '</p>');
+    sent.length = 0;
+    await translate(p, into, { engine: 'online' });
+    await expect(p.locator('#doc-title')).toHaveValue(new RegExp('\\(' + into + '\\)$'), { timeout: 30000 });
+    // every piece within what the service takes, none cut inside a word or a tag
+    expect(sent.length).toBeGreaterThan(4);
+    for (const t of sent) {
+      expect(t.length).toBeLessThanOrEqual(2000);
+      expect(t).toBe(t.trim());
+      expect(plain(t)).toMatch(/^(Sentence|word\d+ )/);
+      expect(plain(t)).toMatch(/(\.|word\d+)$/);
+    }
+    // the pieces put back with what stood between them; in Japanese, with
+    // nothing at the cuts (where a stop meets the next sentence)
+    const ed = p.locator('#editor');
+    const first = ed.locator('p').first();
+    const text = await first.textContent();
+    expect(text.replace(/\.(?=Sentence)/g, '. ')).toBe(plain(long));
+    expect(text.includes('.Sentence')).toBe(!joins);
+    await expect(first.locator('b')).toHaveCount(1);
+    expect((await first.locator('b').textContent()).replace(/\.(?=Sentence)/g, '. ')).toBe(bold);
+    // a run of words with no stops cut only between words
+    const second = await ed.locator('p').nth(1).textContent();
+    expect(second.replace(/word\d+/g, '').replace(/ /g, '')).toBe('');
+    if (joins) expect(second).toBe(run);
+  }
+});

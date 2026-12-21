@@ -358,6 +358,59 @@
   }
   const plainOf = (text) => esc(unesc(text.replace(TAG, '')));
 
+  // The most the online service takes in one piece of text.
+  const MAX_PIECE = 2000;
+  // written without spaces between words and sentences
+  const NO_SPACES = new Set(['zh', 'ja', 'th', 'lo', 'km', 'my']);
+  // Cuts tagged text (see toTags) longer than the service takes into pieces:
+  // at a sentence's end, else at a space, else (text with no spaces) at a
+  // character; never inside a tag, a character code (&amp;) or an emoji.
+  // Each piece is { gap, open, text, close }: what stood before it (spaces,
+  // line breaks), and the tags it must open and close to stand complete.
+  function cutLong(text) {
+    const lead = text.match(/^\s*/)[0], tail = text.slice(lead.length).match(/\s*$/)[0];
+    const s = text.slice(lead.length, text.length - tail.length);
+    // where a cut may not go: inside a tag or a character code, or between
+    // the halves of one character
+    const bad = new Uint8Array(s.length + 1);
+    for (const m of s.matchAll(/<[^>]*>|&[#\w]+;/g)) bad.fill(1, m.index + 1, m.index + m[0].length);
+    for (let i = 1; i < s.length; i++) if (/[\uDC00-\uDFFF]/.test(s[i]) && /[\uD800-\uDBFF]/.test(s[i - 1])) bad[i] = 1;
+    // room left for the tags a piece opens and closes
+    const room = MAX_PIECE - 200;
+    const parts = [];
+    let at = 0, gap = '', open = [];
+    while (at < s.length) {
+      let cut = s.length;
+      if (s.length - at > room) {
+        const end = at + room;
+        const win = s.slice(at, end + 1);
+        let best = -1, space = -1, safe = -1;
+        // sentence ends: the cut after the stop (and any quote, bracket or
+        // closing tag after it), before the space
+        for (const m of win.matchAll(/[.!?]["'\u201D\u2019)\]]*(?:<\/x\d+>)*(?=\s)|[\u3002\uFF01\uFF1F]["'\u201D\u2019\u300D\u300F\uFF09)]*(?:<\/x\d+>)*/g)) {
+          const i = at + m.index + m[0].length;
+          if (i > at && i <= end && !bad[i]) best = i;
+        }
+        if (best < 0) {
+          for (const m of win.matchAll(/\s+/g)) { const i = at + m.index; if (i > at && i <= end && !bad[i]) space = i; }
+          if (space < 0) for (let i = end; i > at; i--) if (!bad[i]) { safe = i; break; }
+        }
+        cut = best > 0 ? best : space > 0 ? space : safe > 0 ? safe : end;
+      }
+      // the tags open where this piece ends
+      const stack = open.slice();
+      for (const m of s.slice(at, cut).matchAll(TAG)) {
+        if (m[3]) continue;
+        if (m[1]) stack.pop(); else stack.push(+m[2]);
+      }
+      parts.push({ gap, open: open.map((i) => '<x' + i + '>').join(''), text: s.slice(at, cut), close: stack.slice().reverse().map((i) => '</x' + i + '>').join('') });
+      open = stack;
+      gap = s.slice(cut).match(/^\s*/)[0];
+      at = cut + gap.length;
+    }
+    return { lead, parts, tail };
+  }
+
   // Pieces of text are gathered into requests (the service takes up to 32
   // and 12,000 characters at once), two requests at a time.
   function openOnline(from, to, onProgress) {
@@ -401,20 +454,7 @@
         send(batch);
       }
     }
-    // a piece longer than the service takes is sent sentence by sentence
-    // (its formatting kept only where a tag starts and ends in one part)
-    async function one(text) {
-      if (text.length > 2000) {
-        // every character in some sentence, punctuation leading one included
-        const parts = (text.match(/[^.!?。！？]*[.!?。！？]+\s*|[^.!?。！？]+$/gu) || []).filter(Boolean);
-        if (parts.join('') !== text) parts.splice(0, parts.length, text);
-        const out = [];
-        let cur = '';
-        for (const p of parts) { if (cur && cur.length + p.length > 2000) { out.push(cur); cur = ''; } cur += p; }
-        if (cur) out.push(cur);
-        const done = await Promise.all(out.map((p) => (p.length > 2000 ? Promise.all(p.match(/[\s\S]{1,2000}/g).map(one)).then((x) => x.join('')) : one(p))));
-        return done.join(' ');
-      }
+    function ask(text) {
       return new Promise((resolve, reject) => {
         if (closed) { reject(new Error(_('The translator stopped.'))); return; }
         queue.push({ text, resolve, reject });
@@ -422,6 +462,29 @@
         timer = setTimeout(pump, 20);
       });
     }
+    // A paragraph longer than the service takes goes in pieces (cut by
+    // cutLong), each translated on its own and put back with what stood
+    // between them; formatting running across a cut is closed and reopened
+    // there, and joined again once translated.
+    async function one(text) {
+      if (text.length <= MAX_PIECE) return ask(text);
+      const { lead, parts, tail } = cutLong(text);
+      const done = await Promise.all(parts.map((p) => ask(p.open + p.text + p.close).then((s) => s.trim())));
+      let out = '';
+      done.forEach((s, i) => {
+        const p = parts[i];
+        // the formatting carried over this cut: closed here, opened again next
+        if (i && p.open && s.startsWith(p.open) && out.endsWith(parts[i - 1].close)) {
+          out = out.slice(0, out.length - parts[i - 1].close.length);
+          s = s.slice(p.open.length);
+        }
+        out += (i ? spaced(p.gap) : '') + s;
+      });
+      return lead + out + tail;
+    }
+    // what stood between two pieces: in a language written without spaces,
+    // only its line breaks
+    const spaced = (gap) => (NO_SPACES.has(base(to)) ? gap.replace(/[^\n]/g, '') : gap);
     if (onProgress) onProgress(1);
     return Promise.resolve({
       markup: true,
