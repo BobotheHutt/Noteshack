@@ -6007,8 +6007,11 @@
       if (!navigator.serviceWorker.controller) {
         await new Promise((r) => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }));
       }
-      // stopped cleanly as the page goes away (the next visit carries on)
+      // stopped cleanly as the page starts to go away, before the browser
+      // cuts a download off itself (the next visit carries on)
       const leaving = new AbortController();
+      // (if leaving is called off, as for unsaved work, it carries on)
+      window.addEventListener('beforeunload', () => { leaving.abort(); setTimeout(() => autoKit(false), 1000); }, { once: true });
       window.addEventListener('pagehide', () => leaving.abort(), { once: true });
       for (const [path] of OFFLINE_KIT) {
         if (kitPref() === 'off' || leaving.signal.aborted) return false;

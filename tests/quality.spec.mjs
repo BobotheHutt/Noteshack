@@ -153,8 +153,10 @@ test.describe('the PDF tools offline', () => {
   test.use({ fontStandIn: false });
   const kit = (p) => p.evaluate(() => NpPdf.offline.state());
   // (a failure shows how far it got, and whether the offline cache had the page)
-  const kept = (p) => expect.poll(async () => ({ ...(await kit(p)), controlled: await p.evaluate(() => !!navigator.serviceWorker.controller) }),
-    { timeout: 90000, intervals: [1000] }).toMatchObject({ kept: true });
+  const kept = (p) => expect.poll(async () => {
+    const { have, total } = await kit(p);
+    return `${have} of ${total}, ` + (await p.evaluate(() => (navigator.serviceWorker.controller ? 'under' : 'not under'))) + ' the offline cache';
+  }, { timeout: 90000, intervals: [1000] }).toMatch(/^(\d+) of \1, under/);
   // open a PDF with no connection, from a page loaded with none
   async function openOffline(p, context, names) {
     await context.setOffline(true);
