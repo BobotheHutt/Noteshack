@@ -433,24 +433,10 @@
     }
 
     table(el, ctx) {
-      const rows = Array.from(el.rows);
-      // the table as a grid: each cell where it starts, and the places below
-      // it that a cell spanning rows covers (Word marks those as merged)
-      const grid = rows.map(() => []);
-      rows.forEach((r, ri) => {
-        let c = 0;
-        for (const cell of r.cells) {
-          while (grid[ri][c]) c++;
-          const cs = Math.max(1, cell.colSpan || 1);
-          const rs = Math.max(1, Math.min(cell.rowSpan || rows.length - ri, rows.length - ri));
-          for (let dr = 0; dr < rs; dr++) {
-            grid[ri + dr][c] = { cell, top: dr === 0, cs, rs };
-            for (let dc = 1; dc < cs; dc++) grid[ri + dr][c + dc] = { covered: true };
-          }
-          c += cs;
-        }
-      });
-      const cols = Math.max(1, ...grid.map((g) => g.length));
+      // the table as a grid (js/tables.js): each place's cell; where a cell
+      // spanning rows covers a place below where it starts, Word marks it merged
+      const { rows, at: grid, cols: n } = NpTables.grid(el);
+      const cols = Math.max(1, n);
       const colW = Math.floor(this.contentTw / cols);
       let xml = '<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/>' + (this.rtl ? '<w:bidiVisual/>' : '') + '<w:tblW w:w="' + colW * cols + '" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>';
       for (let i = 0; i < cols; i++) xml += '<w:gridCol w:w="' + colW + '"/>';
@@ -460,14 +446,16 @@
         xml += '<w:tr>' + (header ? '<w:trPr><w:tblHeader/></w:trPr>' : '');
         for (let c = 0; c < cols; c++) {
           const at = grid[ri][c];
-          if (at && at.covered) continue;
+          // the places to the right of where a cell starts: its gridSpan
+          if (at && at.c !== c) continue;
+          const top = !!at && at.r === ri;
           const span = at ? at.cs : 1;
-          const merge = at && at.rs > 1 ? (at.top ? '<w:vMerge w:val="restart"/>' : '<w:vMerge/>') : '';
+          const merge = at && at.rs > 1 ? (top ? '<w:vMerge w:val="restart"/>' : '<w:vMerge/>') : '';
           const th = !!at && at.cell.tagName === 'TH';
           const tcPr = '<w:tcPr><w:tcW w:w="' + colW * span + '" w:type="dxa"/>' + (span > 1 ? '<w:gridSpan w:val="' + span + '"/>' : '') + merge +
             (th ? '<w:shd w:val="clear" w:color="auto" w:fill="F2F3F5"/>' : '') + '</w:tcPr>';
           // a place a cell above covers, or a row shorter than the rest: an empty cell
-          if (!at || !at.top) { xml += '<w:tc>' + tcPr + '<w:p/></w:tc>'; continue; }
+          if (!at || !top) { xml += '<w:tc>' + tcPr + '<w:p/></w:tc>'; continue; }
           const out = [];
           const cctx = { rpr: Object.assign({}, ctx.rpr, th ? { b: true } : {}), align: at.cell.style.textAlign || '', container: at.cell };
           this.blocks(at.cell, cctx, out);

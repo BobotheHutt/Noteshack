@@ -264,10 +264,13 @@
     return out.join('\n');
   }
 
+  // By the table's grid (js/tables.js): a cell's text where it starts, the
+  // places it spans over left empty, so the columns stay in line.
   function table(el) {
-    const rows = Array.from(el.rows).map((r) => Array.from(r.cells).map((c) => blocks(c).replace(/\n+/g, ' ').replace(/\|/g, '\\|').trim()));
+    const { at, cols } = NpTables.grid(el);
+    const text = (c) => blocks(c).replace(/\n+/g, ' ').replace(/\|/g, '\\|').trim();
+    const rows = at.map((places, r) => Array.from({ length: cols }, (_, c) => (places[c] && places[c].r === r && places[c].c === c ? text(places[c].cell) : '')));
     if (!rows.length) return '';
-    const cols = Math.max(...rows.map((r) => r.length));
     const line = (r) => '| ' + Array.from({ length: cols }, (_, k) => r[k] || '').join(' | ') + ' |';
     return [line(rows[0]), '| ' + Array(cols).fill('---').join(' | ') + ' |', ...rows.slice(1).map(line)].join('\n');
   }

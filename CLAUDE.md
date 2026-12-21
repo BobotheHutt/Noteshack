@@ -133,7 +133,12 @@ of their own, each a classic script loaded before `app.js` and set up by
 `tables.js`, `picture.js` (a picture in a document; `images.js` is image
 formats), `find.js`, `notes.js` (welcome, notes at the bottom, Report a
 problem, Storage, About), and `pdf.js` the same way. Translation and files
-stay in `app.js`: they use 30–40 of its names. A new file goes into
+stay in `app.js`: they use 30–40 of its names. A table is read by its
+grid, `NpTables.grid(table)` (v84): the table tools, the Word export and
+the Markdown export all use it, never a cell's place in its row, so cells
+spanning rows and columns stay in line (`tests/tables.spec.mjs`). Deleting
+a row or column takes all the cell covers, as Word does; merging and
+splitting cells is not there yet. A new file goes into
 `index.html`, `sw.js`'s list and its release number like the rest.
 
 ## Translation (`js/translate.js`, `worker/index.js`)
@@ -299,10 +304,9 @@ out in the browser, nothing sent:
    accessibility (v80), home-screen icons (v81), the clickjacking header (a
    Cloudflare rule, December 2026), workflows, the PDF tools offline (v82;
    loading the big files later was measured and left out), tidying `app.js`
-   (v83). The audit is finished. Found along the way, not yet planned: editing a table
-   with cells spanning rows (insert/delete row or column work by cell, not
-   by grid), and an opened right-to-left Word file's indents shown on the
-   physical left. Tick them off there as they land.
+   (v83). The audit is finished. Found along the way: editing a table with
+   cells spanning rows or columns (done, v84), and, not yet planned, an
+   opened right-to-left Word file's indents shown on the physical left. Tick them off there as they land.
 1. Later, only if asked: translation with your own key (DeepL, Google…); a
    Buy Me a Coffee link.
 2. Reading a scan in WebKit once found no text (not seen again). A test
