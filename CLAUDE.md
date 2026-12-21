@@ -258,9 +258,9 @@ out in the browser, nothing sent:
 0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69), #4 (v70),
    #2 (v71), #6 (v72), #1 (v73), #7 (v74), #8 (v75), #9 and #10 (v76),
    #11 (v77), #12 (v78), #13 (v79) are done, and the first improvement,
-   accessibility (v80), home-screen icons (v81). Next, one at a time with the
-   owner agreeing each plan, the other improvements in this order: the
-   clickjacking header, workflows, loading, tidying `app.js`. Found along the way, not yet planned: editing a table
+   accessibility (v80), home-screen icons (v81), the clickjacking header (a
+   Cloudflare rule, December 2026). Next, one at a time with the owner
+   agreeing each plan, the other improvements in this order: workflows, loading, tidying `app.js`. Found along the way, not yet planned: editing a table
    with cells spanning rows (insert/delete row or column work by cell, not
    by grid), and an opened right-to-left Word file's indents shown on the
    physical left. Tick them off there as they land.

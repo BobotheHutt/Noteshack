@@ -35,7 +35,7 @@ Items 1–6 are being fixed first; the rest wait.
 - ~~iPhone Home Screen: no `apple-touch-icon`; the manifest has only the SVG (no PNG 192/512, maskable, `id`, screenshots).~~ **Done (v81):** `tools/app-icons.mjs` draws, from `icon.svg` and the app itself, PNG icons at 192 and 512, a maskable one (blue to the edges, the page inside the safe circle), the iPhone's 180 on solid blue, and wide and phone screenshots for Chrome's install dialog. The manifest has them and an `id`; the page links the iPhone icon and its short name. The icons are kept offline; the screenshots are not. `tests/seo.spec.mjs` checks sizes, the opaque iPhone icon and the maskable safe zone.
 - The PDF tools work offline only after first use online; `pdf.js` and `translate.js` (~335 KB) load on every start.
 - Workflows: no `permissions:` block, no deploy `concurrency:`, no Playwright browser cache.
-- Clickjacking: `frame-ancestors 'none'` needs a Cloudflare header rule (meta CSP cannot carry it).
+- ~~Clickjacking: `frame-ancestors 'none'` needs a Cloudflare header rule (meta CSP cannot carry it).~~ **Done:** a Cloudflare Response Header Transform Rule on noteshack.org sets `frame-ancestors 'self'` (printing frames the app's own page) and `X-Frame-Options: SAMEORIGIN`; the Online service workflow's live check fails without them, and the tests' server sends them too.
 - `app.js` (3,850 lines) could split along its sections; the PDF deep copy, the quota message and the localStorage helpers are each written 2–3 times.
 
 ### Checked and fine
