@@ -56,6 +56,10 @@ is ready.
    too (every failed run on GitHub emails the owner). `main` gets it once
    that run is green.
 4. Check it is live: `https://noteshack.org/sw.js` shows the new `CACHE`.
+   The workflows' actions are pinned to exact commits (version in a comment):
+   update them by hand, taking the commit from a run's "Download action
+   repository" log line; check a workflow change with `actionlint`
+   (`go install github.com/rhysd/actionlint/cmd/actionlint@latest`).
 5. GitHub runs no tests on a push. When the change touches the browser
    side (not only `worker/` or `tools/`), start Actions → Tests by hand with
    the affected files, for Firefox and WebKit:
@@ -259,8 +263,8 @@ out in the browser, nothing sent:
    #2 (v71), #6 (v72), #1 (v73), #7 (v74), #8 (v75), #9 and #10 (v76),
    #11 (v77), #12 (v78), #13 (v79) are done, and the first improvement,
    accessibility (v80), home-screen icons (v81), the clickjacking header (a
-   Cloudflare rule, December 2026). Next, one at a time with the owner
-   agreeing each plan, the other improvements in this order: workflows, loading, tidying `app.js`. Found along the way, not yet planned: editing a table
+   Cloudflare rule, December 2026), workflows. Next, one at a time with the
+   owner agreeing each plan, the other improvements in this order: loading, tidying `app.js`. Found along the way, not yet planned: editing a table
    with cells spanning rows (insert/delete row or column work by cell, not
    by grid), and an opened right-to-left Word file's indents shown on the
    physical left. Tick them off there as they land.

@@ -35,19 +35,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # the browsers, kept between runs for this version of Playwright; the
-      # system libraries they need are installed every time
-      - id: pw
-        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - id: browsers
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
-      - if: steps.browsers.outputs.cache-hit != 'true'
-        run: npx playwright install --with-deps chromium firefox webkit
-      - if: steps.browsers.outputs.cache-hit == 'true'
-        run: npx playwright install-deps chromium firefox webkit
+      # (caching the browsers was tried: it saved about 4 s of 31, as most of
+      # this is the system libraries they need)
+      - run: npx playwright install --with-deps chromium firefox webkit
       - run: npx playwright test $TESTS
         env:
           TESTS: ${{ inputs.tests }}
