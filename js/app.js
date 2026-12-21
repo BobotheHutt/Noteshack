@@ -23,7 +23,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.21-72';
+  const APP_VERSION = '2026.12.21-73';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -717,6 +717,53 @@
     }
   }
 
+  // Coming back to a tab (or another tab saving while this one is in
+  // view): if the open document was saved since by another tab, the latest
+  // is loaded. With changes here not yet saved, it asks first.
+  let keptOver = null; // { id, updated }: "Keep editing here" chosen over that save
+  let checking = null;
+  function checkLatest() {
+    if (!checking) checking = latest().catch(() => {}).finally(() => { checking = null; });
+    return checking;
+  }
+  async function latest() {
+    if (!current || document.hidden || document.querySelector('dialog[open]')) return;
+    if (saving) await saving;
+    const doc = current;
+    const fresh = await NpStore.getDoc(doc.id);
+    // deleted there: the 'deleted' message sees to it
+    if (!fresh || current !== doc) return;
+    const seen = Math.max(doc.updated || 0, keptOver && keptOver.id === doc.id ? keptOver.updated : 0);
+    if (!(fresh.updated > seen)) return;
+    if (dirty || saveFailed || (doc.type === 'pdf' && NpPdf.pending())) {
+      const v = await dialog({
+        title: _('A newer version was saved in another tab'),
+        body: el('div', { class: 'stack' },
+          el('p', { class: 'dlg-text' }, _('“{title}” was changed in another tab after this one opened it. Loading the latest loses the changes made here that are not saved yet.', { title: displayTitle(doc) })),
+          el('p', { class: 'dlg-text' }, _('If you keep editing here, this tab’s version replaces the other one when it saves.'))),
+        actions: [{ label: _('Keep editing here'), value: 'keep', danger: true }, { label: _('Load the latest'), value: 'load', primary: true }]
+      });
+      if (current !== doc) return;
+      if (v !== 'load') {
+        if (v === 'keep') {
+          keptOver = { id: doc.id, updated: fresh.updated };
+          // the other tab's original files are stored now: this tab's go back with its next save
+          if (doc.sources) doc.sources = doc.sources.slice();
+        }
+        return;
+      }
+    }
+    scheduleSave.cancel();
+    if (doc.type === 'pdf') NpPdf.discard();
+    dirty = false;
+    saveFailed = null;
+    docs = docs.map((d) => (d === doc ? fresh : d));
+    await openDoc(doc.id, { force: true, noFocus: true });
+    toast(_('Updated from another tab'));
+  }
+  window.addEventListener('focus', () => checkLatest());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLatest(); });
+
   let persistAsked = false;
   function requestPersistence() {
     if (persistAsked || !navigator.storage || !navigator.storage.persist) return;
@@ -941,19 +988,19 @@
         const fresh = await NpStore.getDoc(m.id);
         if (!fresh) return;
         const i = docs.findIndex((d) => d.id === m.id);
-        if (current && current.id === m.id) {
-          if (dirty || fresh.updated <= current.updated || fresh.type === 'pdf') return;
-          Object.assign(current, fresh);
-          editor.innerHTML = NpSanitize.html(fresh.html);
-          applyDocSettings();
-          refreshMetrics();
-          updateTitle();
-          toast(_('Updated from another tab'));
-        } else if (i >= 0) docs[i] = fresh;
+        if (current && current.id === m.id) { checkLatest(); return; }
+        if (i >= 0) docs[i] = fresh;
         else docs.push(fresh);
         sortDocs();
         renderDocList();
       } else if (m.type === 'deleted') {
+        if (current && current.id === m.id && (dirty || saveFailed || (current.type === 'pdf' && NpPdf.pending()))) {
+          // changes here not saved yet: kept, and the document with them
+          if (current.sources) current.sources = current.sources.slice();
+          toast(_('This document was deleted in another tab. Your changes here are kept.'), 6000);
+          markDirty();
+          return;
+        }
         docs = docs.filter((d) => d.id !== m.id);
         if (current && current.id === m.id) {
           current = null;

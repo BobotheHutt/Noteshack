@@ -5970,6 +5970,9 @@
     // pages read in the background since the last save, marked changed now
     // (before the app leaves this document, so they are saved with it)
     flush: () => { if (S.rec && saveSoon) bgChanged(true); },
+    // pages read in the background and not saved yet
+    pending: () => !!(S.rec && saveSoon),
+    discard: () => { clearTimeout(saveSoon); saveSoon = 0; },
     // whether every page of the open PDF allows something its author can
     // forbid (copy, print…); if not, says so and offers the owner's password
     permits: (what) => !S.rec || permits(S.rec.pages, what)

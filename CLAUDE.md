@@ -160,6 +160,13 @@ the PDF editor's background reading, saves, and on failure asks (Try again,
 Download a copy, Leave them unsaved). A new way of leaving a document must
 go through it too.
 
+**Two tabs on one document** (`checkLatest` in `js/app.js`, v73; the
+owner's design: no syncing, no locks). Back in a tab, or with it in view
+when another saves, it checks the open document is the latest stored: if
+not, it loads the latest when nothing here is unsaved (no question), and
+otherwise asks (Load the latest, Keep editing here). Edits in two tabs at
+once are otherwise last-save-wins, on purpose.
+
 Documents live only in the browser (IndexedDB). Safari users get a one-time
 note on adding Noteshack to the Dock or Home Screen (Safari may clear a
 site's data after 7 days without a visit). Everyone gets a note at the
@@ -212,9 +219,8 @@ out in the browser, nothing sent:
 ## Open work
 
 0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69), #4 (v70),
-   #2 (v71) and #6 (v72) are done. Next, one at a time with the owner
-   agreeing each plan: 1 (two tabs on one document); then 7–13 and the
-   improvements. Tick them off there as they land.
+   #2 (v71), #6 (v72) and #1 (v73) are done. Next, one at a time with the
+   owner agreeing each plan: 7–13, then the improvements. Tick them off there as they land.
 1. Later, only if asked: translation with your own key (DeepL, Google…); a
    Buy Me a Coffee link.
 2. Reading a scan in WebKit once found no text (not seen again). A test
