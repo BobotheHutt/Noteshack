@@ -1,7 +1,8 @@
 /* Noteshack — the app.
-   Sections: helpers · settings · documents · editor core · toolbar state ·
-   menus · popovers · dialogs · find & replace · images · tables · links ·
-   files · sidebar · status · speech · views · boot */
+   Sections: helpers · constants · settings · documents · languages &
+   translation · editor core · commands · toolbar · menus · actions ·
+   popovers · dialogs · find & replace · images · tables · files · sidebar ·
+   status · speech · views · boot */
 (() => {
   'use strict';
 
@@ -186,6 +187,401 @@
   }
 
   const scheduleSave = debounce(() => saveNow(), 700);
+
+  // → whether the open document's changes are stored (true when there were none)
+  async function saveNow(reason) {
+    if (!current) return true;
+    scheduleSave.cancel();
+    if (saving) await saving;
+    if (!dirty && !reason) return !saveFailed;
+    const doc = current;
+    const isPdf = doc.type === 'pdf';
+    // A PDF's edits live on the record itself (NpPdf changes it in place).
+    const html = isPdf ? '' : serialize();
+    if (!isPdf) {
+      const text = plainText();
+      doc.html = html;
+      doc.text = text.slice(0, 200000);
+      doc.words = (text.match(WORD_RE) || []).length;
+    }
+    doc.updated = Date.now();
+    dirty = false;
+    if (!getNum(BACKUP_SINCE)) setNum(BACKUP_SINCE, doc.updated);
+    detectLang(doc);
+    saving = (async () => {
+      try {
+        await NpStore.putDoc(doc);
+        if (!isPdf && (reason || doc.updated - (doc.lastVersion || 0) > 10 * 60 * 1000)) {
+          await NpStore.addVersion(doc.id, html, displayTitle(doc), reason || 'Autosave');
+          doc.lastVersion = doc.updated;
+          await NpStore.putDoc(doc);
+        }
+        saveFailed = null;
+        if (doc === current) setStatus(savedText(), NpStore.persistent ? 'ok' : 'warn');
+        if (channel) channel.postMessage({ type: 'saved', id: doc.id, updated: doc.updated });
+        requestPersistence();
+      } catch (e) {
+        dirty = true;
+        saveFailed = NpStore.isFull(e) ? _('Storage is full. Deleting old documents frees space.') : String((e && e.message) || e);
+        setStatus(_('Not saved'), 'error');
+        toast(NpStore.isFull(e) ? _('Storage is full. Download your work, then delete old documents or images.') : _('Could not save: {reason}', { reason: (e && e.message) || e }), 6000);
+      }
+    })();
+    await saving;
+    saving = null;
+    sortDocs();
+    renderDocList();
+    updateTitle();
+    return !saveFailed;
+  }
+
+  // Before the open document is left (another opened, New, a file opened, a
+  // reload): its changes saved first. When they cannot be, nothing moves on
+  // without asking: a document is never left with changes only in memory.
+  // → whether to go on
+  async function leaveCurrent() {
+    if (!current) return true;
+    // pages a PDF read in the background are part of its changes
+    if (current.type === 'pdf') NpPdf.flush();
+    for (;;) {
+      if (!dirty && !saveFailed) return true;
+      if (await saveNow()) return true;
+      const doc = current;
+      const v = await dialog({
+        title: _('Your changes are not saved'),
+        body: el('div', { class: 'stack' },
+          el('p', { class: 'dlg-text' }, _('Your latest changes to “{title}” could not be saved in this browser: {reason}', { title: displayTitle(doc), reason: saveFailed })),
+          el('p', { class: 'dlg-text' }, _('Download a copy to keep them, or try again.'))),
+        actions: [{ label: _('Leave them unsaved'), value: 'drop', danger: true }, { label: _('Download a copy'), value: 'download' }, { label: _('Try again'), value: 'retry', primary: true }]
+      });
+      if (current !== doc) return false;
+      if (v === 'retry') continue;
+      if (v === 'download') {
+        try {
+          if (doc.type === 'pdf') NpPdf.finishEditing();
+          const out = await makeFile(doc, ownKind(doc));
+          download(out.blob, out.filename);
+        } catch (e) { toast(_('Could not save: {reason}', { reason: e.message || e }), 7000); return false; }
+        continue;
+      }
+      if (v !== 'drop') return false;
+      // the changes let go: the document is as last stored, here too
+      const stored = await NpStore.getDoc(doc.id);
+      if (stored) docs = docs.map((d) => (d === doc ? stored : d));
+      else docs = docs.filter((d) => d !== doc);
+      dirty = false;
+      saveFailed = null;
+      return true;
+    }
+  }
+
+  // Coming back to a tab (or another tab saving while this one is in
+  // view): if the open document was saved since by another tab, the latest
+  // is loaded. With changes here not yet saved, it asks first.
+  let keptOver = null; // { id, updated }: "Keep editing here" chosen over that save
+  let checking = null;
+  function checkLatest() {
+    if (!checking) checking = latest().catch(() => {}).finally(() => { checking = null; });
+    return checking;
+  }
+  async function latest() {
+    if (!current || document.hidden || document.querySelector('dialog[open]')) return;
+    if (saving) await saving;
+    const doc = current;
+    const fresh = await NpStore.getDoc(doc.id);
+    // deleted there: the 'deleted' message sees to it
+    if (!fresh || current !== doc) return;
+    const seen = Math.max(doc.updated || 0, keptOver && keptOver.id === doc.id ? keptOver.updated : 0);
+    if (!(fresh.updated > seen)) return;
+    if (dirty || saveFailed || (doc.type === 'pdf' && NpPdf.pending())) {
+      const v = await dialog({
+        title: _('A newer version was saved in another tab'),
+        body: el('div', { class: 'stack' },
+          el('p', { class: 'dlg-text' }, _('“{title}” was changed in another tab after this one opened it. Loading the latest loses the changes made here that are not saved yet.', { title: displayTitle(doc) })),
+          el('p', { class: 'dlg-text' }, _('If you keep editing here, this tab’s version replaces the other one when it saves.'))),
+        actions: [{ label: _('Keep editing here'), value: 'keep', danger: true }, { label: _('Load the latest'), value: 'load', primary: true }]
+      });
+      if (current !== doc) return;
+      if (v !== 'load') {
+        if (v === 'keep') {
+          keptOver = { id: doc.id, updated: fresh.updated };
+          // the other tab's original files are stored now: this tab's go back with its next save
+          if (doc.sources) doc.sources = doc.sources.slice();
+        }
+        return;
+      }
+    }
+    scheduleSave.cancel();
+    if (doc.type === 'pdf') NpPdf.discard();
+    dirty = false;
+    saveFailed = null;
+    docs = docs.map((d) => (d === doc ? fresh : d));
+    await openDoc(doc.id, { force: true, noFocus: true });
+    toast(_('Updated from another tab'));
+  }
+  window.addEventListener('focus', () => checkLatest());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLatest(); });
+
+  let persistAsked = false;
+  function requestPersistence() {
+    if (persistAsked || !navigator.storage || !navigator.storage.persist) return;
+    persistAsked = true;
+    navigator.storage.persist().catch(() => {});
+  }
+
+  function sortDocs() {
+    docs.sort((a, b) => b.updated - a.updated);
+  }
+
+  async function openDoc(id, opts = {}) {
+    if (current && current.id === id && !opts.force) return;
+    if (!(await leaveCurrent())) return;
+    const doc = docs.find((d) => d.id === id) || (await NpStore.getDoc(id));
+    if (!doc) return;
+    if (!docs.includes(doc)) docs.push(doc);
+    closeFind();
+    hideImageFrame();
+    stopSpeaking();
+    current = doc;
+    // stored by an older version, or restored: checked, and saved again if repaired
+    // (a PDF is checked by NpPdf.open, once it knows how many pages each file has)
+    let repaired = false;
+    if (doc.type !== 'pdf') {
+      const checked = NpRecords.textDoc(doc, settings.defaults);
+      NpRecords.adopt(doc, checked.doc);
+      repaired = checked.fixed > 0;
+    }
+    const mobile = matchMedia('(max-width: 899px)').matches;
+    document.body.classList.toggle('pdf-mode', doc.type === 'pdf');
+    if (doc.type === 'pdf') {
+      dirty = false;
+      settings.lastDoc = doc.id;
+      saveSettings();
+      updateTitle();
+      renderDocList();
+      setStatus(savedText(), NpStore.persistent ? 'ok' : 'warn');
+      if (mobile) setSidebar(false, true);
+      updateSaveUi();
+      applyDocLang();
+      // the original file is stored apart from the record, and read when opened
+      if (!doc.sources) doc.sources = (await NpStore.getSources(doc)) || [];
+      showReview();
+      await NpPdf.open(doc);
+      return;
+    }
+    if (NpPdf.active) NpPdf.close();
+    setZoom(settings.zoom);
+    editor.innerHTML = NpSanitize.html(doc.html || '');
+    if (!editor.firstChild) editor.innerHTML = '<p><br></p>';
+    if (settings.marks) scheduleMarks();
+    dirty = false;
+    settings.lastDoc = doc.id;
+    saveSettings();
+    applyDocSettings();
+    updateTitle();
+    renderDocList();
+    refreshMetrics();
+    setStatus(savedText(), NpStore.persistent ? 'ok' : 'warn');
+    workspace.scrollTop = 0;
+    updateSaveUi();
+    applyDocLang();
+    showReview();
+    if (!opts.noFocus && !matchMedia('(max-width: 899px)').matches) placeCaretAtStart();
+    if (matchMedia('(max-width: 899px)').matches) setSidebar(false, true);
+    if (repaired) markDirty();
+  }
+
+  function placeCaretAtStart() {
+    editor.focus({ preventScroll: true });
+    const r = document.createRange();
+    r.setStart(editor, 0);
+    r.collapse(true);
+    const s = getSelection();
+    s.removeAllRanges();
+    s.addRange(r);
+  }
+
+  // A blank, untouched document is replaced rather than left behind.
+  async function dropBlankCurrent() {
+    const blank = current && current.type !== 'pdf' && !current.title && !current.goal && !(current.html || '').replace(/<p><br><\/p>|<br>/g, '').trim() && isEmptyDoc();
+    if (!blank) return;
+    const old = current;
+    await NpStore.deleteDoc(old.id).catch(() => {});
+    docs = docs.filter((d) => d !== old);
+    current = null;
+  }
+
+  // A PDF document as a new one of its own: everything copied (its files'
+  // bytes and the fonts made from its scans too, so neither shares memory
+  // with the original), with a new id and times, and fields to change.
+  function copyPdfRecord(src, fields) {
+    const now = Date.now();
+    const bytes = (b) => (b instanceof ArrayBuffer ? b.slice(0) : b);
+    return Object.assign(JSON.parse(JSON.stringify(Object.assign({}, src, { sources: null, scanFonts: null }))), {
+      id: uid(), titleAuto: false, created: now, updated: now, sources: src.sources.map(bytes),
+      scanFonts: src.scanFonts ? Object.fromEntries(Object.entries(src.scanFonts).map(([k, b]) => [k, bytes(b)])) : undefined
+    }, fields);
+  }
+
+  async function addRecord(doc) {
+    try { await NpStore.putDoc(doc); } catch (e) { toast(NpStore.isFull(e) ? _('There is not enough storage space for that file.') : _('Could not create the document: {reason}', { reason: e.message })); return null; }
+
+    docs.unshift(doc);
+    await openDoc(doc.id, { force: true });
+    return doc;
+  }
+
+  // PDFs opened with their password: Save does not write over their file
+  // (it keeps its lock on disk), and puts a copy in Downloads instead
+  const lockedFiles = new WeakSet();
+
+  // A PDF, or an image opened as one (see images.js): origin then says what
+  // kind of image it was, to download it as again.
+  async function createPdfDoc(file, name, image) {
+    setStatus(image ? _('Opening image…') : _('Opening PDF…'), 'pending');
+    let buf = null;
+    let origin;
+    if (image) ({ bytes: buf, origin } = await NpImages.toPdf(file));
+    else buf = await file.arrayBuffer();
+    const info = await NpPdf.newRecord(buf, name);
+    if (!info) { setStatus(savedText(), NpStore.persistent ? 'ok' : 'warn'); return null; }
+    if (!(await leaveCurrent())) return null;
+    await dropBlankCurrent();
+    const doc = Object.assign(newDocRecord('', name), { type: 'pdf', titleAuto: false, sources: [info.stored], pages: info.pages, pageCount: info.pages.length, items: [], fields: {}, text: info.text, origin });
+    try { doc.lang = (await NpLang.detect(info.text)) || undefined; } catch (e) { /* found later, from what is read */ }
+    const added = await addRecord(doc);
+    if (added && info.locked) lockedFiles.add(added);
+    return added;
+  }
+
+  // Documents are made one at a time: two at once would each find the other's
+  // blank page current and leave it behind. A New pressed while a blank
+  // document is still being made (a second click, or a space typed on the
+  // still-focused button) is that same document. Keys typed meanwhile, which
+  // would land on the button and be lost, are kept and typed into it.
+  let creating = Promise.resolve();
+  let blankInFlight = null;
+  let typedAhead = null; // keys typed while a new document opens, or null
+  function createDoc(html = '', title = '', opts = {}) {
+    const blank = !html && !title;
+    if (blank && blankInFlight) return blankInFlight;
+    if (blank && !opts.keepFocus) {
+      // until it opens, keys typed are held for it, not put in the page it leaves
+      typedAhead = '';
+      if (document.activeElement === editor) editor.blur();
+    }
+    const made = creating.then(() => makeDoc(html, title, opts));
+    creating = made.catch(() => {});
+    // nothing made (storage refused it): keys go where they are typed again
+    made.then((doc) => { if (!doc) typedAhead = null; }, () => { typedAhead = null; });
+    if (blank) {
+      blankInFlight = made;
+      made.finally(() => { if (blankInFlight === made) blankInFlight = null; });
+    }
+    return made;
+  }
+  document.addEventListener('keydown', (e) => {
+    if (typedAhead == null || e.target === editor || e.isComposing) return;
+    if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    typedAhead += e.key;
+  }, true);
+
+  async function makeDoc(html, title, opts) {
+    if (!(await leaveCurrent())) return null;
+    await dropBlankCurrent();
+    const doc = newDocRecord(html, title);
+    if (opts.settings) doc.settings = NpRecords.pageSettings(Object.assign({}, doc.settings, opts.settings), settings.defaults);
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html.replace(/<\/(p|h[1-6]|li|div|pre|blockquote|tr)>/g, '$&\n');
+    doc.text = tmp.textContent || '';
+    doc.words = (doc.text.match(WORD_RE) || []).length;
+    try { await NpStore.putDoc(doc); } catch (e) { toast(_('Could not create the document: {reason}', { reason: e.message })); return null; }
+    docs.unshift(doc);
+    await openDoc(doc.id, { force: true });
+    if (!opts.keepFocus) {
+      // the keys typed while it opened go in now, before any typed after
+      const keys = typedAhead;
+      typedAhead = null;
+      if (document.activeElement !== editor) placeCaretAtStart();
+      if (keys && current === doc) document.execCommand('insertText', false, keys);
+    }
+    return doc;
+  }
+
+  async function deleteDoc(id) {
+    const doc = docs.find((d) => d.id === id);
+    if (!doc) return;
+    const ok = await confirmDialog(_('Delete “{title}”?', { title: displayTitle(doc) }), _('The document and its version history are removed from this browser. This cannot be undone.'), { ok: _('Delete'), danger: true });
+    if (!ok) return;
+    await NpStore.deleteDoc(id);
+    docs = docs.filter((d) => d.id !== id);
+    if (channel) channel.postMessage({ type: 'deleted', id });
+    if (current && current.id === id) {
+      current = null;
+      dirty = false;
+      if (docs.length) await openDoc(docs[0].id, { force: true });
+      else await createDoc();
+    } else {
+      renderDocList();
+    }
+    toast(_('Document deleted'));
+  }
+
+  // the tab's title: the document's name, or for a blank page with none, the
+  // page's own title (what search engines and shared links show)
+  const PAGE_TITLE = document.title;
+  const tabTitle = (d) => ((d.titleAuto ? autoTitle(d.text) : d.title) ? displayTitle(d) + ' — Noteshack' : PAGE_TITLE);
+  function updateTitle() {
+    if (!current) return;
+    if (document.activeElement !== titleInput) titleInput.value = current.titleAuto ? (autoTitle(current.text) || '') : current.title;
+    document.title = tabTitle(current);
+  }
+
+  titleInput.addEventListener('input', () => {
+    if (!current) return;
+    const v = titleInput.value.trim();
+    current.title = v;
+    current.titleAuto = !v;
+    markDirty();
+    document.title = tabTitle(current);
+  });
+  titleInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); placeCaretAtStart(); }
+  });
+  titleInput.addEventListener('blur', () => updateTitle());
+
+  if (channel) {
+    channel.onmessage = async (e) => {
+      const m = e.data || {};
+      if (m.type === 'saved') {
+        const fresh = await NpStore.getDoc(m.id);
+        if (!fresh) return;
+        const i = docs.findIndex((d) => d.id === m.id);
+        if (current && current.id === m.id) { checkLatest(); return; }
+        if (i >= 0) docs[i] = fresh;
+        else docs.push(fresh);
+        sortDocs();
+        renderDocList();
+      } else if (m.type === 'deleted') {
+        if (current && current.id === m.id && (dirty || saveFailed || (current.type === 'pdf' && NpPdf.pending()))) {
+          // changes here not saved yet: kept, and the document with them
+          if (current.sources) current.sources = current.sources.slice();
+          toast(_('This document was deleted in another tab. Your changes here are kept.'), 6000);
+          markDirty();
+          return;
+        }
+        docs = docs.filter((d) => d.id !== m.id);
+        if (current && current.id === m.id) {
+          current = null;
+          if (docs.length) openDoc(docs[0].id, { force: true }); else createDoc();
+          toast(_('This document was deleted in another tab'));
+        } else renderDocList();
+      }
+    };
+  }
+
+  /* =========================================================== languages & translation */
 
   /* ----- the document's language ----- */
 
@@ -623,399 +1019,6 @@
     current.translation.originals[+reviewNode.getAttribute('data-np-tr')] = NpSanitize.html(reviewOrig.innerHTML);
     markDirty();
   }, 400));
-
-  // → whether the open document's changes are stored (true when there were none)
-  async function saveNow(reason) {
-    if (!current) return true;
-    scheduleSave.cancel();
-    if (saving) await saving;
-    if (!dirty && !reason) return !saveFailed;
-    const doc = current;
-    const isPdf = doc.type === 'pdf';
-    // A PDF's edits live on the record itself (NpPdf changes it in place).
-    const html = isPdf ? '' : serialize();
-    if (!isPdf) {
-      const text = plainText();
-      doc.html = html;
-      doc.text = text.slice(0, 200000);
-      doc.words = (text.match(WORD_RE) || []).length;
-    }
-    doc.updated = Date.now();
-    dirty = false;
-    if (!getNum(BACKUP_SINCE)) setNum(BACKUP_SINCE, doc.updated);
-    detectLang(doc);
-    saving = (async () => {
-      try {
-        await NpStore.putDoc(doc);
-        if (!isPdf && (reason || doc.updated - (doc.lastVersion || 0) > 10 * 60 * 1000)) {
-          await NpStore.addVersion(doc.id, html, displayTitle(doc), reason || 'Autosave');
-          doc.lastVersion = doc.updated;
-          await NpStore.putDoc(doc);
-        }
-        saveFailed = null;
-        if (doc === current) setStatus(savedText(), NpStore.persistent ? 'ok' : 'warn');
-        if (channel) channel.postMessage({ type: 'saved', id: doc.id, updated: doc.updated });
-        requestPersistence();
-      } catch (e) {
-        dirty = true;
-        saveFailed = NpStore.isFull(e) ? _('Storage is full. Deleting old documents frees space.') : String((e && e.message) || e);
-        setStatus(_('Not saved'), 'error');
-        toast(NpStore.isFull(e) ? _('Storage is full. Download your work, then delete old documents or images.') : _('Could not save: {reason}', { reason: (e && e.message) || e }), 6000);
-      }
-    })();
-    await saving;
-    saving = null;
-    sortDocs();
-    renderDocList();
-    updateTitle();
-    return !saveFailed;
-  }
-
-  // Before the open document is left (another opened, New, a file opened, a
-  // reload): its changes saved first. When they cannot be, nothing moves on
-  // without asking: a document is never left with changes only in memory.
-  // → whether to go on
-  async function leaveCurrent() {
-    if (!current) return true;
-    // pages a PDF read in the background are part of its changes
-    if (current.type === 'pdf') NpPdf.flush();
-    for (;;) {
-      if (!dirty && !saveFailed) return true;
-      if (await saveNow()) return true;
-      const doc = current;
-      const v = await dialog({
-        title: _('Your changes are not saved'),
-        body: el('div', { class: 'stack' },
-          el('p', { class: 'dlg-text' }, _('Your latest changes to “{title}” could not be saved in this browser: {reason}', { title: displayTitle(doc), reason: saveFailed })),
-          el('p', { class: 'dlg-text' }, _('Download a copy to keep them, or try again.'))),
-        actions: [{ label: _('Leave them unsaved'), value: 'drop', danger: true }, { label: _('Download a copy'), value: 'download' }, { label: _('Try again'), value: 'retry', primary: true }]
-      });
-      if (current !== doc) return false;
-      if (v === 'retry') continue;
-      if (v === 'download') {
-        try {
-          if (doc.type === 'pdf') NpPdf.finishEditing();
-          const out = await makeFile(doc, ownKind(doc));
-          download(out.blob, out.filename);
-        } catch (e) { toast(_('Could not save: {reason}', { reason: e.message || e }), 7000); return false; }
-        continue;
-      }
-      if (v !== 'drop') return false;
-      // the changes let go: the document is as last stored, here too
-      const stored = await NpStore.getDoc(doc.id);
-      if (stored) docs = docs.map((d) => (d === doc ? stored : d));
-      else docs = docs.filter((d) => d !== doc);
-      dirty = false;
-      saveFailed = null;
-      return true;
-    }
-  }
-
-  // Coming back to a tab (or another tab saving while this one is in
-  // view): if the open document was saved since by another tab, the latest
-  // is loaded. With changes here not yet saved, it asks first.
-  let keptOver = null; // { id, updated }: "Keep editing here" chosen over that save
-  let checking = null;
-  function checkLatest() {
-    if (!checking) checking = latest().catch(() => {}).finally(() => { checking = null; });
-    return checking;
-  }
-  async function latest() {
-    if (!current || document.hidden || document.querySelector('dialog[open]')) return;
-    if (saving) await saving;
-    const doc = current;
-    const fresh = await NpStore.getDoc(doc.id);
-    // deleted there: the 'deleted' message sees to it
-    if (!fresh || current !== doc) return;
-    const seen = Math.max(doc.updated || 0, keptOver && keptOver.id === doc.id ? keptOver.updated : 0);
-    if (!(fresh.updated > seen)) return;
-    if (dirty || saveFailed || (doc.type === 'pdf' && NpPdf.pending())) {
-      const v = await dialog({
-        title: _('A newer version was saved in another tab'),
-        body: el('div', { class: 'stack' },
-          el('p', { class: 'dlg-text' }, _('“{title}” was changed in another tab after this one opened it. Loading the latest loses the changes made here that are not saved yet.', { title: displayTitle(doc) })),
-          el('p', { class: 'dlg-text' }, _('If you keep editing here, this tab’s version replaces the other one when it saves.'))),
-        actions: [{ label: _('Keep editing here'), value: 'keep', danger: true }, { label: _('Load the latest'), value: 'load', primary: true }]
-      });
-      if (current !== doc) return;
-      if (v !== 'load') {
-        if (v === 'keep') {
-          keptOver = { id: doc.id, updated: fresh.updated };
-          // the other tab's original files are stored now: this tab's go back with its next save
-          if (doc.sources) doc.sources = doc.sources.slice();
-        }
-        return;
-      }
-    }
-    scheduleSave.cancel();
-    if (doc.type === 'pdf') NpPdf.discard();
-    dirty = false;
-    saveFailed = null;
-    docs = docs.map((d) => (d === doc ? fresh : d));
-    await openDoc(doc.id, { force: true, noFocus: true });
-    toast(_('Updated from another tab'));
-  }
-  window.addEventListener('focus', () => checkLatest());
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLatest(); });
-
-  let persistAsked = false;
-  function requestPersistence() {
-    if (persistAsked || !navigator.storage || !navigator.storage.persist) return;
-    persistAsked = true;
-    navigator.storage.persist().catch(() => {});
-  }
-
-  function sortDocs() {
-    docs.sort((a, b) => b.updated - a.updated);
-  }
-
-  async function openDoc(id, opts = {}) {
-    if (current && current.id === id && !opts.force) return;
-    if (!(await leaveCurrent())) return;
-    const doc = docs.find((d) => d.id === id) || (await NpStore.getDoc(id));
-    if (!doc) return;
-    if (!docs.includes(doc)) docs.push(doc);
-    closeFind();
-    hideImageFrame();
-    stopSpeaking();
-    current = doc;
-    // stored by an older version, or restored: checked, and saved again if repaired
-    // (a PDF is checked by NpPdf.open, once it knows how many pages each file has)
-    let repaired = false;
-    if (doc.type !== 'pdf') {
-      const checked = NpRecords.textDoc(doc, settings.defaults);
-      NpRecords.adopt(doc, checked.doc);
-      repaired = checked.fixed > 0;
-    }
-    const mobile = matchMedia('(max-width: 899px)').matches;
-    document.body.classList.toggle('pdf-mode', doc.type === 'pdf');
-    if (doc.type === 'pdf') {
-      dirty = false;
-      settings.lastDoc = doc.id;
-      saveSettings();
-      updateTitle();
-      renderDocList();
-      setStatus(savedText(), NpStore.persistent ? 'ok' : 'warn');
-      if (mobile) setSidebar(false, true);
-      updateSaveUi();
-      applyDocLang();
-      // the original file is stored apart from the record, and read when opened
-      if (!doc.sources) doc.sources = (await NpStore.getSources(doc)) || [];
-      showReview();
-      await NpPdf.open(doc);
-      return;
-    }
-    if (NpPdf.active) NpPdf.close();
-    setZoom(settings.zoom);
-    editor.innerHTML = NpSanitize.html(doc.html || '');
-    if (!editor.firstChild) editor.innerHTML = '<p><br></p>';
-    if (settings.marks) scheduleMarks();
-    dirty = false;
-    settings.lastDoc = doc.id;
-    saveSettings();
-    applyDocSettings();
-    updateTitle();
-    renderDocList();
-    refreshMetrics();
-    setStatus(savedText(), NpStore.persistent ? 'ok' : 'warn');
-    workspace.scrollTop = 0;
-    updateSaveUi();
-    applyDocLang();
-    showReview();
-    if (!opts.noFocus && !matchMedia('(max-width: 899px)').matches) placeCaretAtStart();
-    if (matchMedia('(max-width: 899px)').matches) setSidebar(false, true);
-    if (repaired) markDirty();
-  }
-
-  function placeCaretAtStart() {
-    editor.focus({ preventScroll: true });
-    const r = document.createRange();
-    r.setStart(editor, 0);
-    r.collapse(true);
-    const s = getSelection();
-    s.removeAllRanges();
-    s.addRange(r);
-  }
-
-  // A blank, untouched document is replaced rather than left behind.
-  async function dropBlankCurrent() {
-    const blank = current && current.type !== 'pdf' && !current.title && !current.goal && !(current.html || '').replace(/<p><br><\/p>|<br>/g, '').trim() && isEmptyDoc();
-    if (!blank) return;
-    const old = current;
-    await NpStore.deleteDoc(old.id).catch(() => {});
-    docs = docs.filter((d) => d !== old);
-    current = null;
-  }
-
-  // A PDF document as a new one of its own: everything copied (its files'
-  // bytes and the fonts made from its scans too, so neither shares memory
-  // with the original), with a new id and times, and fields to change.
-  function copyPdfRecord(src, fields) {
-    const now = Date.now();
-    const bytes = (b) => (b instanceof ArrayBuffer ? b.slice(0) : b);
-    return Object.assign(JSON.parse(JSON.stringify(Object.assign({}, src, { sources: null, scanFonts: null }))), {
-      id: uid(), titleAuto: false, created: now, updated: now, sources: src.sources.map(bytes),
-      scanFonts: src.scanFonts ? Object.fromEntries(Object.entries(src.scanFonts).map(([k, b]) => [k, bytes(b)])) : undefined
-    }, fields);
-  }
-
-  async function addRecord(doc) {
-    try { await NpStore.putDoc(doc); } catch (e) { toast(NpStore.isFull(e) ? _('There is not enough storage space for that file.') : _('Could not create the document: {reason}', { reason: e.message })); return null; }
-
-    docs.unshift(doc);
-    await openDoc(doc.id, { force: true });
-    return doc;
-  }
-
-  // PDFs opened with their password: Save does not write over their file
-  // (it keeps its lock on disk), and puts a copy in Downloads instead
-  const lockedFiles = new WeakSet();
-
-  // A PDF, or an image opened as one (see images.js): origin then says what
-  // kind of image it was, to download it as again.
-  async function createPdfDoc(file, name, image) {
-    setStatus(image ? _('Opening image…') : _('Opening PDF…'), 'pending');
-    let buf = null;
-    let origin;
-    if (image) ({ bytes: buf, origin } = await NpImages.toPdf(file));
-    else buf = await file.arrayBuffer();
-    const info = await NpPdf.newRecord(buf, name);
-    if (!info) { setStatus(savedText(), NpStore.persistent ? 'ok' : 'warn'); return null; }
-    if (!(await leaveCurrent())) return null;
-    await dropBlankCurrent();
-    const doc = Object.assign(newDocRecord('', name), { type: 'pdf', titleAuto: false, sources: [info.stored], pages: info.pages, pageCount: info.pages.length, items: [], fields: {}, text: info.text, origin });
-    try { doc.lang = (await NpLang.detect(info.text)) || undefined; } catch (e) { /* found later, from what is read */ }
-    const added = await addRecord(doc);
-    if (added && info.locked) lockedFiles.add(added);
-    return added;
-  }
-
-  // Documents are made one at a time: two at once would each find the other's
-  // blank page current and leave it behind. A New pressed while a blank
-  // document is still being made (a second click, or a space typed on the
-  // still-focused button) is that same document. Keys typed meanwhile, which
-  // would land on the button and be lost, are kept and typed into it.
-  let creating = Promise.resolve();
-  let blankInFlight = null;
-  let typedAhead = null; // keys typed while a new document opens, or null
-  function createDoc(html = '', title = '', opts = {}) {
-    const blank = !html && !title;
-    if (blank && blankInFlight) return blankInFlight;
-    if (blank && !opts.keepFocus) {
-      // until it opens, keys typed are held for it, not put in the page it leaves
-      typedAhead = '';
-      if (document.activeElement === editor) editor.blur();
-    }
-    const made = creating.then(() => makeDoc(html, title, opts));
-    creating = made.catch(() => {});
-    // nothing made (storage refused it): keys go where they are typed again
-    made.then((doc) => { if (!doc) typedAhead = null; }, () => { typedAhead = null; });
-    if (blank) {
-      blankInFlight = made;
-      made.finally(() => { if (blankInFlight === made) blankInFlight = null; });
-    }
-    return made;
-  }
-  document.addEventListener('keydown', (e) => {
-    if (typedAhead == null || e.target === editor || e.isComposing) return;
-    if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
-    e.preventDefault();
-    typedAhead += e.key;
-  }, true);
-
-  async function makeDoc(html, title, opts) {
-    if (!(await leaveCurrent())) return null;
-    await dropBlankCurrent();
-    const doc = newDocRecord(html, title);
-    if (opts.settings) doc.settings = NpRecords.pageSettings(Object.assign({}, doc.settings, opts.settings), settings.defaults);
-    const tmp = document.createElement('div');
-    tmp.innerHTML = html.replace(/<\/(p|h[1-6]|li|div|pre|blockquote|tr)>/g, '$&\n');
-    doc.text = tmp.textContent || '';
-    doc.words = (doc.text.match(WORD_RE) || []).length;
-    try { await NpStore.putDoc(doc); } catch (e) { toast(_('Could not create the document: {reason}', { reason: e.message })); return null; }
-    docs.unshift(doc);
-    await openDoc(doc.id, { force: true });
-    if (!opts.keepFocus) {
-      // the keys typed while it opened go in now, before any typed after
-      const keys = typedAhead;
-      typedAhead = null;
-      if (document.activeElement !== editor) placeCaretAtStart();
-      if (keys && current === doc) document.execCommand('insertText', false, keys);
-    }
-    return doc;
-  }
-
-  async function deleteDoc(id) {
-    const doc = docs.find((d) => d.id === id);
-    if (!doc) return;
-    const ok = await confirmDialog(_('Delete “{title}”?', { title: displayTitle(doc) }), _('The document and its version history are removed from this browser. This cannot be undone.'), { ok: _('Delete'), danger: true });
-    if (!ok) return;
-    await NpStore.deleteDoc(id);
-    docs = docs.filter((d) => d.id !== id);
-    if (channel) channel.postMessage({ type: 'deleted', id });
-    if (current && current.id === id) {
-      current = null;
-      dirty = false;
-      if (docs.length) await openDoc(docs[0].id, { force: true });
-      else await createDoc();
-    } else {
-      renderDocList();
-    }
-    toast(_('Document deleted'));
-  }
-
-  // the tab's title: the document's name, or for a blank page with none, the
-  // page's own title (what search engines and shared links show)
-  const PAGE_TITLE = document.title;
-  const tabTitle = (d) => ((d.titleAuto ? autoTitle(d.text) : d.title) ? displayTitle(d) + ' — Noteshack' : PAGE_TITLE);
-  function updateTitle() {
-    if (!current) return;
-    if (document.activeElement !== titleInput) titleInput.value = current.titleAuto ? (autoTitle(current.text) || '') : current.title;
-    document.title = tabTitle(current);
-  }
-
-  titleInput.addEventListener('input', () => {
-    if (!current) return;
-    const v = titleInput.value.trim();
-    current.title = v;
-    current.titleAuto = !v;
-    markDirty();
-    document.title = tabTitle(current);
-  });
-  titleInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); placeCaretAtStart(); }
-  });
-  titleInput.addEventListener('blur', () => updateTitle());
-
-  if (channel) {
-    channel.onmessage = async (e) => {
-      const m = e.data || {};
-      if (m.type === 'saved') {
-        const fresh = await NpStore.getDoc(m.id);
-        if (!fresh) return;
-        const i = docs.findIndex((d) => d.id === m.id);
-        if (current && current.id === m.id) { checkLatest(); return; }
-        if (i >= 0) docs[i] = fresh;
-        else docs.push(fresh);
-        sortDocs();
-        renderDocList();
-      } else if (m.type === 'deleted') {
-        if (current && current.id === m.id && (dirty || saveFailed || (current.type === 'pdf' && NpPdf.pending()))) {
-          // changes here not saved yet: kept, and the document with them
-          if (current.sources) current.sources = current.sources.slice();
-          toast(_('This document was deleted in another tab. Your changes here are kept.'), 6000);
-          markDirty();
-          return;
-        }
-        docs = docs.filter((d) => d.id !== m.id);
-        if (current && current.id === m.id) {
-          current = null;
-          if (docs.length) openDoc(docs[0].id, { force: true }); else createDoc();
-          toast(_('This document was deleted in another tab'));
-        } else renderDocList();
-      }
-    };
-  }
 
   /* =========================================================== editor core */
 
@@ -1947,110 +1950,6 @@
 
   const pdfMode = () => !!current && current.type === 'pdf';
 
-  // Print a PDF from a preview of exactly what will print (the file with
-  // your changes), drawn here; printing goes from the preview straight to
-  // the printer, with no other tab to wait for.
-  async function printPdf() {
-    if (!NpPdf.permits('print')) return;
-    NpPdf.finishEditing();
-    const rec = current;
-    const list = el('div', { class: 'print-pages' }, el('p', { class: 'print-wait' }, _('Making the PDF…')));
-    let view = null;
-    let blob = null;
-    let failed = false;
-    const ready = (async () => {
-      try {
-        blob = await NpPdf.export(rec);
-        view = await NpPdf.view(blob);
-        list.replaceChildren();
-        const width = Math.min(720, (list.clientWidth || 720) - 32);
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
-        for (let i = 0; i < view.count; i++) {
-          const page = await view.page(i);
-          const vp1 = page.getViewport({ scale: 1 });
-          const scale = width / vp1.width;
-          const c = el('canvas', { class: 'print-page', 'aria-label': _('Page {page}', { page: i + 1 }) });
-          c.width = Math.round(vp1.width * scale * dpr);
-          c.height = Math.round(vp1.height * scale * dpr);
-          c.style.width = Math.round(vp1.width * scale) + 'px';
-          list.append(c, el('div', { class: 'print-num' }, _('Page {page} of {total}', { page: i + 1, total: view.count })));
-          const g = c.getContext('2d');
-          g.fillStyle = '#fff';
-          g.fillRect(0, 0, c.width, c.height);
-          await page.render({ canvasContext: g, viewport: page.getViewport({ scale: scale * dpr }) }).promise;
-        }
-      } catch (e) {
-        failed = true;
-        list.replaceChildren(el('p', { class: 'print-wait' }, _('Could not make the PDF: {reason}', { reason: e.message || e })));
-      }
-    })();
-    const choice = await dialog({
-      title: _('Print preview'), wide: true, body: list,
-      actions: [{ label: _('Close'), value: '' }, { label: _('Save as PDF…'), value: 'save' }, { label: _('Open in a new tab'), value: 'tab' }, { label: _('Print'), value: 'print', primary: true }]
-    });
-    if (!choice) { await ready; if (view) view.destroy(); return; }
-    // where to save, asked straight after the click (the browser allows the dialog only then)
-    let handle = null;
-    if (choice === 'save' && canWriteFiles()) {
-      try { handle = await window.showSaveFilePicker({ id: 'noteshack', suggestedName: safeFileName(displayTitle(rec), 'pdf'), types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] }); } catch (e) {
-        if (e.name === 'AbortError') { await ready; if (view) view.destroy(); return; }
-      }
-    }
-    toast(blob ? _('One moment…') : _('Making the PDF…'), 2000);
-    await ready;
-    if (failed || !blob) { if (view) view.destroy(); return; }
-    if (choice === 'save') {
-      if (handle) {
-        try { const w = await handle.createWritable(); await w.write(blob); await w.close(); toast(_('Saved to “{name}”', { name: handle.name })); } catch (e) { toast(_('Could not save: {reason}', { reason: e.message || e }), 7000); }
-      } else download(blob, safeFileName(displayTitle(rec), 'pdf'));
-    }
-    else if (choice === 'tab') {
-      const url = URL.createObjectURL(blob);
-      if (!window.open(url, '_blank')) download(blob, safeFileName(displayTitle(rec), 'pdf'));
-      setTimeout(() => URL.revokeObjectURL(url), 120000);
-    } else if (choice === 'print') await printPages(view, displayTitle(rec));
-    view.destroy();
-  }
-
-  // The pages as images at print resolution, in a hidden frame that is printed.
-  async function printPages(view, title) {
-    toast(_('Getting the pages ready to print…'), 3000);
-    const urls = [];
-    const sizes = [];
-    const dpi = 200;
-    for (let i = 0; i < view.count; i++) {
-      const page = await view.page(i);
-      const vp = page.getViewport({ scale: dpi / 72 });
-      const c = document.createElement('canvas');
-      c.width = Math.round(vp.width);
-      c.height = Math.round(vp.height);
-      const g = c.getContext('2d');
-      g.fillStyle = '#fff';
-      g.fillRect(0, 0, c.width, c.height);
-      await page.render({ canvasContext: g, viewport: vp }).promise;
-      const b = await new Promise((r) => c.toBlob(r, 'image/png'));
-      urls.push(URL.createObjectURL(b));
-      const v1 = page.getViewport({ scale: 1 });
-      sizes.push([v1.width, v1.height]);
-    }
-    const [w0, h0] = sizes[0];
-    const frame = el('iframe', { class: 'print-frame', 'aria-hidden': 'true', tabindex: '-1' });
-    document.body.append(frame);
-    const doc = frame.contentDocument;
-    doc.open();
-    doc.write('<!doctype html><html><head><meta charset="utf-8"><title>' + escapeHtml(title) + '</title><style>' +
-      '@page{size:' + w0 + 'pt ' + h0 + 'pt;margin:0}html,body{margin:0;padding:0}' +
-      'img{display:block;break-after:page;page-break-after:always}img:last-child{break-after:auto;page-break-after:auto}' +
-      '</style></head><body>' + urls.map((u, i) => '<img src="' + u + '" style="width:' + sizes[i][0] + 'pt;height:' + sizes[i][1] + 'pt" alt="">').join('') + '</body></html>');
-    doc.close();
-    await Promise.all([...doc.images].map((im) => (im.complete ? null : new Promise((r) => { im.onload = im.onerror = r; }))));
-    const done = () => { frame.remove(); urls.forEach((u) => URL.revokeObjectURL(u)); };
-    frame.contentWindow.addEventListener('afterprint', () => setTimeout(done, 500));
-    setTimeout(done, 10 * 60 * 1000);
-    frame.contentWindow.focus();
-    frame.contentWindow.print();
-  }
-
   const ACTIONS = {
     'new': () => createDoc(),
     open: openPicker,
@@ -2794,43 +2693,6 @@
     dialog({ title: _('About Noteshack'), body });
   }
 
-  async function editAlt(img) {
-    const v = await promptDialog(_('Alt text'), _('Describe the image for screen readers and when it cannot load'), img.getAttribute('alt') || '');
-    if (v == null) return;
-    setImage(img, (c) => c.setAttribute('alt', v));
-  }
-
-  async function imageUrlDialog() {
-    restoreSelection();
-    const range = currentRange();
-    const v = await promptDialog(_('Image from a link'), _('Image address (https://…)'), '', { placeholder: 'https://example.com/picture.jpg', ok: _('Insert') });
-    if (!v) return;
-    if (!/^https?:\/\//i.test(v.trim())) { toast(_('Use an address starting with https://')); return; }
-    editor.focus();
-    if (range) { getSelection().removeAllRanges(); getSelection().addRange(range); }
-    exec('insertHTML', '<img src="' + escapeHtml(v.trim()) + '" alt="">');
-  }
-
-  function voiceDialog() {
-    if (!('speechSynthesis' in window)) { toast(_('This browser cannot read text aloud.')); return; }
-    const voices = speechSynthesis.getVoices();
-    const select = el('select', { class: 'input' }, el('option', { value: '' }, _('Default voice')),
-      voices.map((v) => el('option', { value: v.name, selected: v.name === settings.voice }, v.name + ' (' + v.lang + ')')));
-    const rate = el('input', { type: 'range', min: '0.5', max: '2', step: '0.1', value: String(settings.rate) });
-    const rateLabel = el('span', { class: 'muted' }, settings.rate.toFixed(1) + '×');
-    rate.addEventListener('input', () => { rateLabel.textContent = (+rate.value).toFixed(1) + '×'; });
-    const body = el('div', { class: 'stack' },
-      el('label', { class: 'field' }, el('span', {}, _('Voice')), select),
-      el('label', { class: 'field' }, el('span', {}, _('Speed'), ' ', rateLabel), rate));
-
-    dialog({ title: _('Voice settings'), body, actions: [{ label: _('Cancel'), value: '' }, { label: _('Save'), value: 'ok', primary: true }] }).then((v) => {
-      if (v !== 'ok') return;
-      settings.voice = select.value;
-      settings.rate = +rate.value;
-      saveSettings();
-    });
-  }
-
   /* =========================================================== find & replace */
 
   const findState = { open: false, ranges: [], texts: [], cur: -1 };
@@ -3124,6 +2986,23 @@
     } catch (e) {
       toast(e.message || _('That image could not be added.'));
     }
+  }
+
+  async function editAlt(img) {
+    const v = await promptDialog(_('Alt text'), _('Describe the image for screen readers and when it cannot load'), img.getAttribute('alt') || '');
+    if (v == null) return;
+    setImage(img, (c) => c.setAttribute('alt', v));
+  }
+
+  async function imageUrlDialog() {
+    restoreSelection();
+    const range = currentRange();
+    const v = await promptDialog(_('Image from a link'), _('Image address (https://…)'), '', { placeholder: 'https://example.com/picture.jpg', ok: _('Insert') });
+    if (!v) return;
+    if (!/^https?:\/\//i.test(v.trim())) { toast(_('Use an address starting with https://')); return; }
+    editor.focus();
+    if (range) { getSelection().removeAllRanges(); getSelection().addRange(range); }
+    exec('insertHTML', '<img src="' + escapeHtml(v.trim()) + '" alt="">');
   }
 
   $('#file-image').addEventListener('change', (e) => {
@@ -3528,6 +3407,8 @@
     await NpStore.putDoc(doc);
   }
 
+  /* ----- printing ----- */
+
   function printDoc() {
     hideImageFrame();
     closeFind(false);
@@ -3536,6 +3417,112 @@
     window.print();
     document.title = prev;
   }
+
+  // Print a PDF from a preview of exactly what will print (the file with
+  // your changes), drawn here; printing goes from the preview straight to
+  // the printer, with no other tab to wait for.
+  async function printPdf() {
+    if (!NpPdf.permits('print')) return;
+    NpPdf.finishEditing();
+    const rec = current;
+    const list = el('div', { class: 'print-pages' }, el('p', { class: 'print-wait' }, _('Making the PDF…')));
+    let view = null;
+    let blob = null;
+    let failed = false;
+    const ready = (async () => {
+      try {
+        blob = await NpPdf.export(rec);
+        view = await NpPdf.view(blob);
+        list.replaceChildren();
+        const width = Math.min(720, (list.clientWidth || 720) - 32);
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        for (let i = 0; i < view.count; i++) {
+          const page = await view.page(i);
+          const vp1 = page.getViewport({ scale: 1 });
+          const scale = width / vp1.width;
+          const c = el('canvas', { class: 'print-page', 'aria-label': _('Page {page}', { page: i + 1 }) });
+          c.width = Math.round(vp1.width * scale * dpr);
+          c.height = Math.round(vp1.height * scale * dpr);
+          c.style.width = Math.round(vp1.width * scale) + 'px';
+          list.append(c, el('div', { class: 'print-num' }, _('Page {page} of {total}', { page: i + 1, total: view.count })));
+          const g = c.getContext('2d');
+          g.fillStyle = '#fff';
+          g.fillRect(0, 0, c.width, c.height);
+          await page.render({ canvasContext: g, viewport: page.getViewport({ scale: scale * dpr }) }).promise;
+        }
+      } catch (e) {
+        failed = true;
+        list.replaceChildren(el('p', { class: 'print-wait' }, _('Could not make the PDF: {reason}', { reason: e.message || e })));
+      }
+    })();
+    const choice = await dialog({
+      title: _('Print preview'), wide: true, body: list,
+      actions: [{ label: _('Close'), value: '' }, { label: _('Save as PDF…'), value: 'save' }, { label: _('Open in a new tab'), value: 'tab' }, { label: _('Print'), value: 'print', primary: true }]
+    });
+    if (!choice) { await ready; if (view) view.destroy(); return; }
+    // where to save, asked straight after the click (the browser allows the dialog only then)
+    let handle = null;
+    if (choice === 'save' && canWriteFiles()) {
+      try { handle = await window.showSaveFilePicker({ id: 'noteshack', suggestedName: safeFileName(displayTitle(rec), 'pdf'), types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] }); } catch (e) {
+        if (e.name === 'AbortError') { await ready; if (view) view.destroy(); return; }
+      }
+    }
+    toast(blob ? _('One moment…') : _('Making the PDF…'), 2000);
+    await ready;
+    if (failed || !blob) { if (view) view.destroy(); return; }
+    if (choice === 'save') {
+      if (handle) {
+        try { const w = await handle.createWritable(); await w.write(blob); await w.close(); toast(_('Saved to “{name}”', { name: handle.name })); } catch (e) { toast(_('Could not save: {reason}', { reason: e.message || e }), 7000); }
+      } else download(blob, safeFileName(displayTitle(rec), 'pdf'));
+    }
+    else if (choice === 'tab') {
+      const url = URL.createObjectURL(blob);
+      if (!window.open(url, '_blank')) download(blob, safeFileName(displayTitle(rec), 'pdf'));
+      setTimeout(() => URL.revokeObjectURL(url), 120000);
+    } else if (choice === 'print') await printPages(view, displayTitle(rec));
+    view.destroy();
+  }
+
+  // The pages as images at print resolution, in a hidden frame that is printed.
+  async function printPages(view, title) {
+    toast(_('Getting the pages ready to print…'), 3000);
+    const urls = [];
+    const sizes = [];
+    const dpi = 200;
+    for (let i = 0; i < view.count; i++) {
+      const page = await view.page(i);
+      const vp = page.getViewport({ scale: dpi / 72 });
+      const c = document.createElement('canvas');
+      c.width = Math.round(vp.width);
+      c.height = Math.round(vp.height);
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: g, viewport: vp }).promise;
+      const b = await new Promise((r) => c.toBlob(r, 'image/png'));
+      urls.push(URL.createObjectURL(b));
+      const v1 = page.getViewport({ scale: 1 });
+      sizes.push([v1.width, v1.height]);
+    }
+    const [w0, h0] = sizes[0];
+    const frame = el('iframe', { class: 'print-frame', 'aria-hidden': 'true', tabindex: '-1' });
+    document.body.append(frame);
+    const doc = frame.contentDocument;
+    doc.open();
+    doc.write('<!doctype html><html><head><meta charset="utf-8"><title>' + escapeHtml(title) + '</title><style>' +
+      '@page{size:' + w0 + 'pt ' + h0 + 'pt;margin:0}html,body{margin:0;padding:0}' +
+      'img{display:block;break-after:page;page-break-after:always}img:last-child{break-after:auto;page-break-after:auto}' +
+      '</style></head><body>' + urls.map((u, i) => '<img src="' + u + '" style="width:' + sizes[i][0] + 'pt;height:' + sizes[i][1] + 'pt" alt="">').join('') + '</body></html>');
+    doc.close();
+    await Promise.all([...doc.images].map((im) => (im.complete ? null : new Promise((r) => { im.onload = im.onerror = r; }))));
+    const done = () => { frame.remove(); urls.forEach((u) => URL.revokeObjectURL(u)); };
+    frame.contentWindow.addEventListener('afterprint', () => setTimeout(done, 500));
+    setTimeout(done, 10 * 60 * 1000);
+    frame.contentWindow.focus();
+    frame.contentWindow.print();
+  }
+
+  /* ----- opening files ----- */
 
   // handles: the files on disk, where the browser gives them (see Save)
   async function openFiles(files, handles = []) {
@@ -3617,6 +3604,8 @@
     e.target.value = '';
     if (files.length) openFiles(files);
   });
+
+  /* ----- copies and backups ----- */
 
   async function duplicateDoc() {
     if (!current) return;
@@ -3898,6 +3887,26 @@
     speechSynthesis.cancel();
     speechSynthesis.speak(u);
     setSpeaking(true);
+  }
+
+  function voiceDialog() {
+    if (!('speechSynthesis' in window)) { toast(_('This browser cannot read text aloud.')); return; }
+    const voices = speechSynthesis.getVoices();
+    const select = el('select', { class: 'input' }, el('option', { value: '' }, _('Default voice')),
+      voices.map((v) => el('option', { value: v.name, selected: v.name === settings.voice }, v.name + ' (' + v.lang + ')')));
+    const rate = el('input', { type: 'range', min: '0.5', max: '2', step: '0.1', value: String(settings.rate) });
+    const rateLabel = el('span', { class: 'muted' }, settings.rate.toFixed(1) + '×');
+    rate.addEventListener('input', () => { rateLabel.textContent = (+rate.value).toFixed(1) + '×'; });
+    const body = el('div', { class: 'stack' },
+      el('label', { class: 'field' }, el('span', {}, _('Voice')), select),
+      el('label', { class: 'field' }, el('span', {}, _('Speed'), ' ', rateLabel), rate));
+
+    dialog({ title: _('Voice settings'), body, actions: [{ label: _('Cancel'), value: '' }, { label: _('Save'), value: 'ok', primary: true }] }).then((v) => {
+      if (v !== 'ok') return;
+      settings.voice = select.value;
+      settings.rate = +rate.value;
+      saveSettings();
+    });
   }
 
   /* =========================================================== views */
