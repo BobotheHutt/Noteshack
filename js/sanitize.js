@@ -73,10 +73,15 @@
 
   // what a document keeps (a Word file's layout among it: indents, spacing,
   // line spacing, capitals); a page pasted from the web keeps only the text's
+  // Indents are kept by where lines start and end (as Word means them), so
+  // they follow the way the text runs: right to left, the start is the
+  // right. What says left and right (earlier versions, other editors) is
+  // read as start and end.
   const STYLE_PROPS = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'font-style',
-    'text-decoration', 'text-decoration-line', 'text-align', 'vertical-align', 'margin-left',
-    'margin-right', 'margin-top', 'margin-bottom', 'text-indent', 'line-height', 'padding-left', 'text-transform', 'font-variant'];
-  const LAYOUT_PROPS = ['font-family', 'font-size', 'margin-left', 'margin-right', 'margin-top', 'margin-bottom', 'text-indent', 'line-height', 'padding-left'];
+    'text-decoration', 'text-decoration-line', 'text-align', 'vertical-align', 'margin-inline-start',
+    'margin-inline-end', 'margin-top', 'margin-bottom', 'text-indent', 'line-height', 'padding-inline-start', 'text-transform', 'font-variant'];
+  const LAYOUT_PROPS = ['font-family', 'font-size', 'margin-inline-start', 'margin-inline-end', 'margin-top', 'margin-bottom', 'text-indent', 'line-height', 'padding-inline-start'];
+  const AS_WRITTEN_BEFORE = { 'margin-inline-start': 'margin-left', 'margin-inline-end': 'margin-right', 'padding-inline-start': 'padding-left' };
   const IMG_STYLE_PROPS = ['width'];
 
   const BLOCK = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'PRE',
@@ -125,7 +130,7 @@
     const keep = [];
     const props = tag === 'IMG' ? IMG_STYLE_PROPS : STYLE_PROPS;
     for (const prop of props) {
-      let val = src.getPropertyValue(prop);
+      let val = src.getPropertyValue(prop) || (AS_WRITTEN_BEFORE[prop] ? src.getPropertyValue(AS_WRITTEN_BEFORE[prop]) : '');
       if (!val) continue;
       val = val.trim();
       if (/url\(|expression|javascript:|[<>]/i.test(val)) continue;
@@ -194,9 +199,10 @@
         el = rename(el, 'span'); // Google Docs wraps whole pastes in <b style="font-weight:normal">
         tag = 'SPAN';
       } else if (tag === 'BLOCKQUOTE' && isIndentQuote(el)) {
-        const px = Math.max(0, parseInt(el.style.marginLeft, 10) || 40);
+        // its indent from where lines start (one written left or right before)
+        const px = Math.max(0, parseInt(el.style.marginInlineStart, 10) || parseInt(el.style.marginLeft, 10) || parseInt(el.style.marginRight, 10) || 40);
         clean(el, opts, inPre);
-        el.setAttribute('style', 'margin: 0 0 0 ' + px + 'px; border: none; padding: 0px;');
+        el.setAttribute('style', 'margin: 0; margin-inline-start: ' + px + 'px; border: none; padding: 0px;');
         for (const a of Array.from(el.attributes)) if (a.name !== 'style') el.removeAttribute(a.name);
         continue;
       }

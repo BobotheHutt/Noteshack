@@ -76,7 +76,7 @@ test('a Word file’s numbered lists keep Word’s numbers, past empty lines and
   // lettered items after plain text sit at their level's indent
   // lettered items after plain text sit at their level's indent (text at
   // 1440 twips, 96px, from the page margin; the marker in the half inch before)
-  expect(html).toContain('<ol type="a" style="margin-left: 72px; padding-left: 24px;"><li>Three a');
+  expect(html).toContain('<ol type="a" style="margin-inline-start: 72px; padding-inline-start: 24px;"><li>Three a');
 });
 
 test('a Word file keeps its layout: styles, indents, spacing, numbers of every kind, margins', async ({ app: p }) => {
@@ -109,15 +109,15 @@ test('a Word file keeps its layout: styles, indents, spacing, numbers of every k
   const html = word.html;
   // "1.1." numbering, "(a)" and the words Word writes around a number
   // (its marker under the first level's text, its text an inch in)
-  expect(html).toContain('<ol class="np-outline" style="margin-left: 0px; padding-left: 48px;"><li style="margin-bottom: 6pt;">One one');
+  expect(html).toContain('<ol class="np-outline" style="margin-inline-start: 0px; padding-inline-start: 48px;"><li style="margin-bottom: 6pt;">One one');
   // another list after it starts on its own, at its own indent
-  expect(html).toContain('</ol></li></ol><ol type="a" class="np-pp" style="margin-left: 48px; padding-left: 24px;">');
+  expect(html).toContain('</ol></li></ol><ol type="a" class="np-pp" style="margin-inline-start: 48px; padding-inline-start: 24px;">');
   expect(html).toContain('>Article I.\tScope</p>');
   // a paragraph indented by hand: its left edge and hanging first line
-  expect(html).toContain('<p style="margin-left: 120px; text-indent: -24px; margin-bottom: 6pt;">b.\tTyped by hand</p>');
+  expect(html).toContain('<p style="margin-inline-start: 120px; text-indent: -24px; margin-bottom: 6pt;">b.\tTyped by hand</p>');
   expect(html).toContain('<p style="text-indent: 48px; margin-top: 12pt;">First line in</p>');
   // a style's indent and bold; a bold character style over it turns bold off
-  expect(html).toContain('<p style="margin-left: 48px; margin-bottom: 6pt;"><strong>Bold </strong>not bold<strong><span style="text-transform: uppercase"> caps</span></strong></p>');
+  expect(html).toContain('<p style="margin-inline-start: 48px; margin-bottom: 6pt;"><strong>Bold </strong>not bold<strong><span style="text-transform: uppercase"> caps</span></strong></p>');
 });
 
 // Saved as a Word file: what is written, then opened again (and, by
@@ -252,7 +252,7 @@ test('a Strict Word file opens with its text, styles and sizes, from wherever it
   const word = await openWord(p, bytes);
   expect(word.error).toBeUndefined();
   expect(word.html).toMatch(/<h1[^>]*>Strict title<\/h1>/);
-  expect(word.html).toContain('<p style="margin-left: 48px; text-align: right;"><em><span style="font-size: 14pt">Big words</span></em></p>');
+  expect(word.html).toContain('<p style="margin-inline-start: 48px; text-align: right;"><em><span style="font-size: 14pt">Big words</span></em></p>');
   expect(word.settings.paper).toBe('a4');
   expect(word.settings.marginsIn).toEqual([1, 1, 1, 1]);
 });

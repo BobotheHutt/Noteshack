@@ -112,6 +112,14 @@ a numbered list inside a numbered list is a deeper level of the same Word
 list, a cell spanning rows is Word's merge (and read back as one), and a
 document in a right-to-left language is written right to left (in such a
 paragraph Word's "left" means where lines start, both ways).
+**Indents are kept as start and end** (v85): `margin-inline-start`,
+`margin-inline-end`, `padding-inline-start`, never left and right, so they
+follow the way the text runs (Word's left and right indents mean where lines
+start and end). `js/sanitize.js` reads an old `margin-left` as start; the
+quote bar and checklist boxes stand where lines start too. An opened file's
+language is worked out before it shows (`foundLang` in `makeDoc`), so a
+right-to-left one opens that way. Text alignment stays physical (Align
+Right is right); one document has one direction (`tests/rtl.spec.mjs`).
 Every part of a Word file is read through `part()` in `importDocx`: Strict
 files (Word's "Strict Open XML") are read as the usual names, sizes may
 carry units, and the document is found from the package's relationships.
@@ -304,9 +312,9 @@ out in the browser, nothing sent:
    accessibility (v80), home-screen icons (v81), the clickjacking header (a
    Cloudflare rule, December 2026), workflows, the PDF tools offline (v82;
    loading the big files later was measured and left out), tidying `app.js`
-   (v83). The audit is finished. Found along the way: editing a table with
-   cells spanning rows or columns (done, v84), and, not yet planned, an
-   opened right-to-left Word file's indents shown on the physical left. Tick them off there as they land.
+   (v83). The audit is finished. Found along the way and done: editing a
+   table with cells spanning rows or columns (v84), right-to-left indents
+   (v85). Tick them off there as they land.
 1. Later, only if asked: translation with your own key (DeepL, Google…); a
    Buy Me a Coffee link.
 2. Reading a scan in WebKit once found no text (not seen again). A test

@@ -546,8 +546,10 @@ body.view-full .editor { min-height: calc(100vh - 160px); padding: 40px 48px 120
 .editor ol.np-outline-bare > li::marker { content: counters(list-item, ".") " "; }
 .editor blockquote {
   margin: 0.6em 0;
-  padding: 0.1em 0 0.1em 1em;
-  border-left: 3px solid var(--paper-line);
+  /* the bar where lines start: on the right in a right-to-left document */
+  padding: 0.1em 0;
+  padding-inline-start: 1em;
+  border-inline-start: 3px solid var(--paper-line);
   color: var(--ink-2);
 }
 .editor blockquote + blockquote { margin-top: -0.6em; }
@@ -631,7 +633,7 @@ body.view-full .editor { min-height: calc(100vh - 160px); padding: 40px 48px 120
 .editor ul.checklist > li::before {
   content: "";
   position: absolute;
-  left: 0.05em;
+  inset-inline-start: 0.05em;
   top: calc(0.5lh - 0.55em);
   width: 1.05em;
   height: 1.05em;

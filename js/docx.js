@@ -309,7 +309,9 @@
         else if (ptOf(lh) != null) line = ' w:line="' + Math.round(ptOf(lh) * 20) + '" w:lineRule="exact"';
         pPr += '<w:spacing' + (before != null ? ' w:before="' + Math.round(before * 20) + '"' : '') + (after != null ? ' w:after="' + Math.round(after * 20) + '"' : '') + line + '/>';
       }
-      const right = box && pxOf(box.marginRight) ? Math.round(pxOf(box.marginRight) * 15) : 0;
+      // (Word's left and right indents are where lines start and end, as
+      // the document's are: right to left, its paragraphs are too)
+      const right = box && pxOf(box.marginInlineEnd) ? Math.round(pxOf(box.marginInlineEnd) * 15) : 0;
       if (ind || first || hanging || right) {
         pPr += '<w:ind' + (ind ? ' w:left="' + ind + '"' : '') + (right ? ' w:right="' + right + '"' : '') +
           (hanging ? ' w:hanging="' + hanging + '"' : first > 0 ? ' w:firstLine="' + first + '"' : first < 0 ? ' w:hanging="' + -first + '"' : '') + '/>';
@@ -349,7 +351,7 @@
     block(el, ctx, out) {
       const tag = el.tagName;
       const align = (el.style && el.style.textAlign) || ctx.align;
-      const margin = (tag === 'UL' || tag === 'OL') ? 0 : parseFloat(el.style && el.style.marginLeft) || 0;
+      const margin = (tag === 'UL' || tag === 'OL') ? 0 : parseFloat(el.style && el.style.marginInlineStart) || 0;
       const sub = Object.assign({}, ctx, { align, indent: (ctx.indent || 0) + Math.round(margin * 15), box: el });
       if (/^H[1-6]$/.test(tag)) {
         out.push(this.para(Array.from(el.childNodes), Object.assign(sub, { pStyle: 'Heading' + tag[1] })));
@@ -378,8 +380,8 @@
       // where its text stands: from its own box where it has one (margin,
       // and the hanging indent its markers sit in), else Word's usual steps
       const outer = ctx.list ? ctx.list.left : (ctx.indent || 0);
-      const m = parseFloat(el.style.marginLeft);
-      const pad = parseFloat(el.style.paddingLeft);
+      const m = parseFloat(el.style.marginInlineStart);
+      const pad = parseFloat(el.style.paddingInlineStart);
       const hanging = pad >= 0 ? Math.round(pad * 15) : 360;
       const left = m >= 0 && pad >= 0 ? outer + Math.round((m + pad) * 15) : (ctx.list ? outer + 720 : (ctx.indent || 0) + 720);
       // its numbers: format from its type, text from its marker class
@@ -1097,18 +1099,21 @@
       return html + '</tbody></table>';
     }
 
-    // the CSS for a paragraph's box: its indent from the page margin (left
-    // edge, and its first line in from that or hanging out of it), right
-    // indent, spacing above and below, line spacing, alignment
+    // the CSS for a paragraph's box: its indent from the page margin where
+    // lines start (and its first line in from that or hanging out of it),
+    // its indent where they end, spacing above and below, line spacing,
+    // alignment. Word's "left" and "right" indents are where lines start and
+    // end (in a right-to-left paragraph, the right and the left), so they
+    // are written as start and end, and follow the way the text runs.
     function boxCss(p, opts) {
       const st = [];
       const ind = p.props.ind || {};
       const first = (ind.firstLine || 0) - (ind.hanging || 0);
       if (!opts.list) {
-        if (ind.left) st.push('margin-left: ' + px(ind.left));
+        if (ind.left) st.push('margin-inline-start: ' + px(ind.left));
         if (first) st.push('text-indent: ' + px(first));
       }
-      if (ind.right) st.push('margin-right: ' + px(ind.right));
+      if (ind.right) st.push('margin-inline-end: ' + px(ind.right));
       // a heading's spacing is written even when none, over the page's own
       if (opts.before || opts.always) st.push('margin-top: ' + pt(opts.before || 0));
       if (opts.after || opts.always) st.push('margin-bottom: ' + pt(opts.after || 0));
@@ -1223,7 +1228,7 @@
             const attrs = (shape.kind === 'ol' && n !== 1 ? ' start="' + n + '"' : '') +
               (shape.type && shape.type !== '1' ? ' type="' + shape.type + '"' : '') +
               (shape.cls ? ' class="' + shape.cls + '"' : '') +
-              ' style="margin-left: ' + px(Math.max(0, textLeft - hang - parentLeft)) + '; padding-left: ' + px(hang) + ';"';
+              ' style="margin-inline-start: ' + px(Math.max(0, textLeft - hang - parentLeft)) + '; padding-inline-start: ' + px(hang) + ';"';
             html += '<' + shape.kind + attrs + '><li' + liStyle + '>';
             stack.push({ kind: shape.kind, key, type: shape.type, cls: shape.cls, textLeft });
           }

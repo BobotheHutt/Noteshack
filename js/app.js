@@ -28,7 +28,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.21-84';
+  const APP_VERSION = '2026.12.21-85';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -515,6 +515,8 @@
     tmp.innerHTML = html.replace(/<\/(p|h[1-6]|li|div|pre|blockquote|tr)>/g, '$&\n');
     doc.text = tmp.textContent || '';
     doc.words = (doc.text.match(WORD_RE) || []).length;
+    // an opened file's language, before it shows: it decides which way its text runs
+    await foundLang(doc);
     try { await NpStore.putDoc(doc); } catch (e) { toast(_('Could not create the document: {reason}', { reason: e.message })); return null; }
     docs.unshift(doc);
     await openDoc(doc.id, { force: true });
@@ -620,12 +622,18 @@
     scheduleSpell();
   }
 
-  async function detectLang(doc) {
-    if (doc.langAuto === false) return;
+  // → whether the language found from its text is a new one (set on doc)
+  async function foundLang(doc) {
+    if (doc.langAuto === false) return false;
     let code = null;
-    try { code = await NpLang.detect(doc.text); } catch (e) { return; }
-    if (!code || code === doc.lang || doc.langAuto === false) return;
+    try { code = await NpLang.detect(doc.text); } catch (e) { return false; }
+    if (!code || code === doc.lang || doc.langAuto === false) return false;
     doc.lang = code;
+    return true;
+  }
+
+  async function detectLang(doc) {
+    if (!(await foundLang(doc))) return;
     try { await NpStore.putDoc(doc); } catch (e) { /* the next save keeps it */ }
     if (doc === current) applyDocLang();
   }
@@ -1562,8 +1570,11 @@
     const li = e.target.closest && e.target.closest('ul.checklist > li');
     if (li && e.target === li) {
       const rect = li.getBoundingClientRect();
-      const pad = parseFloat(getComputedStyle(li).paddingLeft) || 24;
-      if (e.clientX - rect.left < pad * (rect.width / li.offsetWidth || 1)) {
+      // the box is where lines start: on the right, right to left
+      const cs = getComputedStyle(li);
+      const pad = parseFloat(cs.paddingInlineStart) || 24;
+      const fromStart = cs.direction === 'rtl' ? rect.right - e.clientX : e.clientX - rect.left;
+      if (fromStart < pad * (rect.width / li.offsetWidth || 1)) {
         e.preventDefault();
         li.setAttribute('data-checked', li.getAttribute('data-checked') === 'true' ? 'false' : 'true');
         afterEdit();
@@ -2448,12 +2459,12 @@
       '@media print{body{background:#fff}article{box-shadow:none;margin:0;padding:0;max-width:none}}',
       '@page{size:' + paperOf(s).css + ';margin:' + marginCss(s) + '}',
       'p{margin:0}h1,h2,h3,h4{line-height:1.25;margin:.9em 0 .35em}h1{font-size:2em}h2{font-size:1.5em}h3{font-size:1.25em}',
-      'blockquote{margin:.6em 0;padding:.1em 0 .1em 1em;border-left:3px solid #c9ced6;color:#4b5563}',
+      'blockquote{margin:.6em 0;padding:.1em 0;padding-inline-start:1em;border-inline-start:3px solid #c9ced6;color:#4b5563}',
       'pre{background:#f3f4f6;padding:.8em 1em;border-radius:6px;font-family:"Courier New",monospace;font-size:.9em;white-space:pre-wrap}',
       'code{background:#f3f4f6;padding:.1em .3em;border-radius:4px;font-family:"Courier New",monospace;font-size:.92em}',
-      'table{border-collapse:collapse;width:100%;margin:.6em 0}th,td{border:1px solid #c9ced6;padding:.35em .6em;vertical-align:top;text-align:left}th{background:#f2f3f5}',
+      'table{border-collapse:collapse;width:100%;margin:.6em 0}th,td{border:1px solid #c9ced6;padding:.35em .6em;vertical-align:top;text-align:start}th{background:#f2f3f5}',
       'img{max-width:100%;height:auto}img.img-center{display:block;margin:.5em auto}img.img-left{float:left;margin:.2em 1em .5em 0}img.img-right{float:right;margin:.2em 0 .5em 1em}',
-      'ul.checklist{list-style:none;padding-left:.2em}ul.checklist>li::before{content:"☐ "}ul.checklist>li[data-checked="true"]::before{content:"☑ "}ul.checklist>li[data-checked="true"]{text-decoration:line-through;color:#6b7280}',
+      'ul.checklist{list-style:none;padding-inline-start:.2em}ul.checklist>li::before{content:"☐ "}ul.checklist>li[data-checked="true"]::before{content:"☑ "}ul.checklist>li[data-checked="true"]{text-decoration:line-through;color:#6b7280}',
       'hr{border:0;border-top:1px solid #c9ced6;margin:1em 0}hr.page-break{border:0;break-after:page;margin:0}',
       'a{color:#1155cc}'
     ].join('\n');
