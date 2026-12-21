@@ -125,6 +125,20 @@ test('bad settings kept in the browser are replaced, not used', async ({ app: p 
   await expect(p.locator('.pdf-color').first()).toHaveValue('#111111');
 });
 
+test('words to keep and the saved signature are read through their checks', async ({ app: p }) => {
+  const r = await p.evaluate(() => {
+    localStorage.setItem('np.translate.keep', JSON.stringify(['Noteshack', 7, '', 'two\nlines', 'x'.repeat(201), 'ACME Ltd']));
+    localStorage.setItem('np.signature', 'https://example.com/x.png');
+    const out = { keep: NpRecords.storedKeepWords(), badSig: NpRecords.storedSignature() };
+    localStorage.setItem('np.translate.keep', '{not json');
+    localStorage.setItem('np.signature', 'data:image/png;base64,iVBORw0KGgo=');
+    Object.assign(out, { keepBroken: NpRecords.storedKeepWords(), sig: NpRecords.storedSignature() });
+    localStorage.removeItem('np.translate.keep'); localStorage.removeItem('np.signature');
+    return out;
+  });
+  expect(r).toEqual({ keep: ['Noteshack', 'ACME Ltd'], badSig: null, keepBroken: [], sig: 'data:image/png;base64,iVBORw0KGgo=' });
+});
+
 test('each check accepts what the app writes and repairs everything else', async ({ app: p }) => {
   const r = await p.evaluate(() => {
     const R = NpRecords;

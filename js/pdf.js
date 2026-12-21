@@ -463,7 +463,7 @@
   }
 
   function saveStyle() {
-    try { localStorage.setItem('np.pdfStyle', JSON.stringify(S.style)); } catch (e) { /* ignore */ }
+    NpPrefs.setJson('np.pdfStyle', S.style);
   }
 
   const itemById = (id) => S.rec.items.find((i) => i.id === id);
@@ -2064,8 +2064,7 @@
   async function signature() {
     const cur = currentPage();
     if (cur && !permits([cur.entry], 'annotate')) return;
-    let saved = null;
-    try { saved = localStorage.getItem('np.signature'); } catch (e) { /* ignore */ }
+    const saved = NpRecords.storedSignature();
     const canvas = el('canvas', { class: 'sig-pad', width: 900, height: 300 });
     const ctx = canvas.getContext('2d');
     let drawn = false;
@@ -2094,7 +2093,7 @@
     if (v !== 'ok') return;
     if (!drawn) { api.toast(_('Draw your signature first.')); return; }
     const png = trimCanvas(canvas);
-    if (body.querySelector('#sig-remember').checked) { try { localStorage.setItem('np.signature', png); } catch (e) { /* ignore */ } }
+    if (body.querySelector('#sig-remember').checked) NpPrefs.set('np.signature', png);
     await placeImage(png, { signature: true });
   }
 
@@ -5220,14 +5219,6 @@
     return PDFLib.rgb(parseInt(h.slice(0, 2), 16) / 255, parseInt(h.slice(2, 4), 16) / 255, parseInt(h.slice(4, 6), 16) / 255);
   }
 
-  function dataUrlBytes(src) {
-    const b64 = src.split(',')[1] || '';
-    const bin = atob(b64);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
-  }
-
   // A page can take its fonts, size, crop box and turn from the group of
   // pages it is in (the four attributes PDF lets a page inherit). The pages
   // are put back in their new order straight under the document's root, away
@@ -5527,7 +5518,7 @@
         } else if (it.type === 'image') {
           let img = images.get(it.src);
           if (!img) {
-            img = /^data:image\/jpeg/.test(it.src) ? await base.embedJpg(dataUrlBytes(it.src)) : await base.embedPng(dataUrlBytes(it.src));
+            img = /^data:image\/jpeg/.test(it.src) ? await base.embedJpg(NpBytes.fromB64(it.src.split(',')[1] || '')) : await base.embedPng(NpBytes.fromB64(it.src.split(',')[1] || ''));
             images.set(it.src, img);
           }
           const [x, y] = toPdf(R, box, it.x, it.y + it.h);
@@ -5980,8 +5971,8 @@
     ['opentype/opentype.min.js', 171001]
   ];
   const KIT_KEY = 'np.pdfkit'; // 'keep' once wanted, 'off' once removed; nothing before
-  const kitPref = () => { try { const v = localStorage.getItem(KIT_KEY); return v === 'keep' || v === 'off' ? v : ''; } catch (e) { return ''; } };
-  const setKitPref = (v) => { try { localStorage.setItem(KIT_KEY, v); } catch (e) { /* this visit only */ } };
+  const kitPref = () => { const v = NpPrefs.get(KIT_KEY); return v === 'keep' || v === 'off' ? v : ''; };
+  const setKitPref = (v) => NpPrefs.set(KIT_KEY, v);
   const kitBytes = OFFLINE_KIT.reduce((n, [, size]) => n + size, 0);
   const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const saveData = () => !!(navigator.connection && navigator.connection.saveData);

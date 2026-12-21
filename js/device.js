@@ -17,8 +17,8 @@
   const small = phone || (memory != null && memory <= 4) || cores <= 2;
 
   const OFF = 'np.slow.off';
-  const get = () => { try { return localStorage.getItem(OFF) !== '1'; } catch (e) { return true; } };
-  const set = (on) => { try { if (on) localStorage.removeItem(OFF); else localStorage.setItem(OFF, '1'); } catch (e) { /* this time only */ } };
+  const get = () => NpPrefs.get(OFF) !== '1';
+  const set = (on) => (on ? NpPrefs.remove(OFF) : NpPrefs.set(OFF, '1'));
 
   function timeLeft(ms) {
     if (ms < 60000) return _('Less than a minute left');

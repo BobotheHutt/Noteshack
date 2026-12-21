@@ -124,10 +124,10 @@
 
   const SETTINGS_KEY = 'np.settings';
   // checked as they are read (js/records.js): every value is one the app can use
-  const settings = NpRecords.appSettings((() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch (e) { return {}; } })());
+  const settings = NpRecords.appSettings(NpPrefs.json(SETTINGS_KEY, {}));
 
   function saveSettings() {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* private mode: settings last for this visit */ }
+    NpPrefs.setJson(SETTINGS_KEY, settings); // private mode: settings last for this visit
   }
 
   /* =========================================================== documents */
@@ -287,7 +287,6 @@
   // Translated on this computer, by Noteshack's engine or the browser's, or,
   // only when chosen, online (js/translate.js).
   const KEEP_WORDS = 'np.translate.keep';
-  const keepWords = () => { try { return JSON.parse(localStorage.getItem(KEEP_WORDS) || '[]'); } catch (e) { return []; } };
   const mb = (n) => (n < 1e6 ? '<1' : Math.round(n / 1e6).toLocaleString(LOC)) + ' MB';
   const pct = (p) => new Intl.NumberFormat(LOC, { style: 'percent' }).format(Math.min(1, p || 0));
 
@@ -300,8 +299,7 @@
     const src = current;
     let from = docLang(src);
     let to = null;
-    let want = null;
-    try { want = localStorage.getItem('np.translate.to'); } catch (e) { /* none */ }
+    let want = NpPrefs.get('np.translate.to');
     const fromSel = el('select', { class: 'input', 'aria-label': _('Translate from') },
       NpLang.list.map((l) => el('option', { value: l.code, selected: l.code === from }, NpLang.name(l.code))));
     const search = el('input', { type: 'search', class: 'input', placeholder: _('Find a language'), 'aria-label': _('Find a language') });
@@ -336,7 +334,7 @@
     const srcWords = src.type === 'pdf' ? 0 : (src.words || 0);
     const slowWarn = el('p', { class: 'dlg-text slow-warn', hidden: true });
     const keep = el('textarea', { class: 'input', rows: 3, placeholder: _('Names, brands, terms…'), 'aria-label': _('Leave these as they are') });
-    keep.value = keepWords().join('\n');
+    keep.value = NpRecords.storedKeepWords().join('\n');
 
     // the language last translated into stays chosen, once it turns out possible
     const can = (code) => code !== from && (NpTranslate.ours(from, code) || !!browserCan.get(code) || NpTranslate.online(from, code));
@@ -420,7 +418,8 @@
     if (!to) { toast(_('Choose a language to translate into.')); return; }
     if (!ours.checked && !theirs.checked && !web.checked) { toast(_('Choose a translator.')); return; }
     const words = keep.value.split('\n').map((s) => s.trim()).filter(Boolean);
-    try { localStorage.setItem(KEEP_WORDS, JSON.stringify(words)); localStorage.setItem('np.translate.to', to); } catch (e) { /* this time only */ }
+    NpPrefs.setJson(KEEP_WORDS, NpRecords.keepWords(words));
+    NpPrefs.set('np.translate.to', to);
     if (isPdf && current === src) {
       // scans are read in the language translated from
       if (src.lang !== from) { src.lang = from; src.langAuto = false; await NpStore.putDoc(src); applyDocLang(); }
@@ -472,12 +471,7 @@
       const readNote = (d, n) => pr.set(_('Reading the scanned pages first… {done} of {total}', { done: d, total: n }), n ? d / n : 0);
       if (kind === 'layout') {
         // a copy of the PDF, its text replaced paragraph by paragraph
-        const now = Date.now();
-        copy = Object.assign(JSON.parse(JSON.stringify(Object.assign({}, src, { sources: null }))), {
-          id: uid(), title, titleAuto: false, created: now, updated: now, sources: src.sources.map((b) => b.slice(0)),
-          scanFonts: src.scanFonts ? Object.fromEntries(Object.entries(src.scanFonts).map(([k, b]) => [k, b instanceof ArrayBuffer ? b.slice(0) : b])) : undefined,
-          lang: from, langAuto: false
-        });
+        copy = copyPdfRecord(src, { title, lang: from, langAuto: false });
         if (!(await addRecord(copy))) return;
         // a piece of a page's text → the same, translated (it is plain text)
         const box = document.createElement('div');
@@ -664,9 +658,9 @@
         requestPersistence();
       } catch (e) {
         dirty = true;
-        saveFailed = /quota/i.test(String(e && e.name) + e) ? _('Storage is full. Deleting old documents frees space.') : String((e && e.message) || e);
+        saveFailed = NpStore.isFull(e) ? _('Storage is full. Deleting old documents frees space.') : String((e && e.message) || e);
         setStatus(_('Not saved'), 'error');
-        toast(/quota/i.test(String(e && e.name) + e) ? _('Storage is full. Download your work, then delete old documents or images.') : _('Could not save: {reason}', { reason: (e && e.message) || e }), 6000);
+        toast(NpStore.isFull(e) ? _('Storage is full. Download your work, then delete old documents or images.') : _('Could not save: {reason}', { reason: (e && e.message) || e }), 6000);
       }
     })();
     await saving;
@@ -853,8 +847,20 @@
     current = null;
   }
 
+  // A PDF document as a new one of its own: everything copied (its files'
+  // bytes and the fonts made from its scans too, so neither shares memory
+  // with the original), with a new id and times, and fields to change.
+  function copyPdfRecord(src, fields) {
+    const now = Date.now();
+    const bytes = (b) => (b instanceof ArrayBuffer ? b.slice(0) : b);
+    return Object.assign(JSON.parse(JSON.stringify(Object.assign({}, src, { sources: null, scanFonts: null }))), {
+      id: uid(), titleAuto: false, created: now, updated: now, sources: src.sources.map(bytes),
+      scanFonts: src.scanFonts ? Object.fromEntries(Object.entries(src.scanFonts).map(([k, b]) => [k, bytes(b)])) : undefined
+    }, fields);
+  }
+
   async function addRecord(doc) {
-    try { await NpStore.putDoc(doc); } catch (e) { toast(/quota/i.test(String(e && e.name) + e) ? _('There is not enough storage space for that file.') : _('Could not create the document: {reason}', { reason: e.message })); return null; }
+    try { await NpStore.putDoc(doc); } catch (e) { toast(NpStore.isFull(e) ? _('There is not enough storage space for that file.') : _('Could not create the document: {reason}', { reason: e.message })); return null; }
 
     docs.unshift(doc);
     await openDoc(doc.id, { force: true });
@@ -2494,7 +2500,7 @@
   // "Don't show this again".
   const WELCOME_KEY = 'np.welcome';
   async function welcomeDialog() {
-    try { if (localStorage.getItem(WELCOME_KEY) === 'hidden') return; } catch (e) { /* storage blocked: show it */ }
+    if (NpPrefs.get(WELCOME_KEY) === 'hidden') return;
     const feature = (title, text) => el('li', {}, el('strong', {}, title), el('span', {}, text));
     const check = el('input', { type: 'checkbox', id: 'welcome-hide' });
     const body = el('div', { class: 'welcome' },
@@ -2507,7 +2513,7 @@
         feature(_('Keep it to yourself'), _('Your documents stay on your computer, and it works offline.'))),
       el('label', { class: 'welcome-hide' }, check, el('span', {}, _('Don’t show this again'))));
     await dialog({ title: _('Welcome to Noteshack'), body, actions: [{ label: _('Get started'), value: 'ok', primary: true }] });
-    try { if (check.checked) localStorage.setItem(WELCOME_KEY, 'hidden'); } catch (e) { /* ignore */ }
+    if (check.checked) NpPrefs.set(WELCOME_KEY, 'hidden');
   }
 
   // Safari may delete what a site keeps in the browser after 7 days without
@@ -2517,7 +2523,8 @@
   async function safariNote() {
     const safari = /Apple/.test(navigator.vendor || '') && !/CriOS|FxiOS|EdgiOS/.test(navigator.userAgent);
     const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-    try { if (!safari || installed || localStorage.getItem(SAFARI_KEY)) return; localStorage.setItem(SAFARI_KEY, 'shown'); } catch (e) { return; }
+    // said once: not where the browser cannot keep that it was
+    if (!safari || installed || NpPrefs.get(SAFARI_KEY) || !NpPrefs.set(SAFARI_KEY, 'shown')) return;
     await dialog({
       title: _('Keeping your documents in Safari'),
       body: el('div', { class: 'stack' },
@@ -2539,8 +2546,8 @@
   const BACKUP_LATERS = 'np.backup.laters'; // how many times, since the last backup
   const BACKUP_OFF = 'np.backup.off';
   const DAY_MS = 86400000;
-  function getNum(k) { try { return Number(localStorage.getItem(k)) || 0; } catch (e) { return 0; } }
-  function setNum(k, v) { try { if (v) localStorage.setItem(k, String(v)); else localStorage.removeItem(k); } catch (e) { /* this time only */ } }
+  const getNum = (k) => Number(NpPrefs.get(k)) || 0;
+  const setNum = (k, v) => (v ? NpPrefs.set(k, v) : NpPrefs.remove(k));
   function noteStack() {
     let box = document.querySelector('.notes');
     if (!box) { box = el('div', { class: 'notes' }); document.body.append(box); }
@@ -3616,12 +3623,7 @@
     await saveNow();
     const src = current;
     if (src.type === 'pdf') {
-      const now = Date.now();
-      const copy = Object.assign(JSON.parse(JSON.stringify(Object.assign({}, src, { sources: null }))), {
-        id: uid(), title: _('Copy of {title}', { title: displayTitle(src) }), titleAuto: false, created: now, updated: now, sources: src.sources.map((b) => b.slice(0)),
-        scanFonts: src.scanFonts ? Object.fromEntries(Object.entries(src.scanFonts).map(([k, b]) => [k, b instanceof ArrayBuffer ? b.slice(0) : b])) : undefined
-      });
-      await addRecord(copy);
+      await addRecord(copyPdfRecord(src, { title: _('Copy of {title}', { title: displayTitle(src) }) }));
       toast(_('Copy created'));
       return;
     }
@@ -3645,11 +3647,11 @@
         if (n++) parts.push(',\n');
         if (d.type !== 'pdf') { parts.push(new Blob([JSON.stringify(d)])); continue; }
         // the file itself, and fonts made from a scan's letters, as base64
-        const scanFonts = d.scanFonts ? Object.fromEntries(Object.entries(d.scanFonts).filter(([, v]) => v instanceof ArrayBuffer).map(([k, v]) => [k, bufToB64(v)])) : undefined;
+        const scanFonts = d.scanFonts ? Object.fromEntries(Object.entries(d.scanFonts).filter(([, v]) => v instanceof ArrayBuffer).map(([k, v]) => [k, NpBytes.toB64(v)])) : undefined;
         const rec = Object.assign({}, d, { sources: undefined }, scanFonts ? { scanFonts } : {});
         const sources = (await NpStore.getSources(d)) || [];
         parts.push(JSON.stringify(rec).slice(0, -1) + ',"sources":[');
-        sources.forEach((buf, i) => parts.push(new Blob([(i ? ',"' : '"') + bufToB64(buf) + '"'])));
+        sources.forEach((buf, i) => parts.push(new Blob([(i ? ',"' : '"') + NpBytes.toB64(buf) + '"'])));
         parts.push(']}');
       }
       parts.push('\n]}\n');
@@ -3711,20 +3713,6 @@
     }
   }
 
-  function bufToB64(buf) {
-    const bytes = new Uint8Array(buf);
-    let bin = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    return btoa(bin);
-  }
-
-  function b64ToBuf(b64) {
-    const bin = atob(String(b64));
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out.buffer;
-  }
-
   async function restoreBackupFile(file) {
     let added = 0;
     let skipped = 0;
@@ -3739,7 +3727,7 @@
         let checked = null;
         try {
           checked = raw && raw.type === 'pdf'
-            ? NpRecords.pdfDoc(Object.assign({}, raw, { sources: Array.isArray(raw.sources) ? raw.sources.map(b64ToBuf) : null }), { defaults: settings.defaults })
+            ? NpRecords.pdfDoc(Object.assign({}, raw, { sources: Array.isArray(raw.sources) ? raw.sources.map((s) => NpBytes.fromB64(s).buffer) : null }), { defaults: settings.defaults })
             : NpRecords.textDoc(raw, settings.defaults);
         } catch (e) { checked = null; /* not base64 */ }
         if (!checked) { failed++; continue; }
@@ -3751,7 +3739,7 @@
         if (doc.type !== 'pdf') doc.html = NpSanitize.html(doc.html);
         try { await NpStore.putDoc(doc); } catch (e) {
           // storage full: the rest would fail too
-          if (/quota/i.test(String(e && e.name) + e)) { full = true; break; }
+          if (NpStore.isFull(e)) { full = true; break; }
           failed++;
           continue;
         }
@@ -4011,12 +3999,8 @@
 
   async function migrateLegacy() {
     // The first version kept one document in localStorage.
-    let html = null;
-    let goal = 0;
-    try {
-      html = localStorage.getItem('notepad_online_content');
-      goal = parseInt(localStorage.getItem('notepad_online_goal'), 10) || 0;
-    } catch (e) { return; }
+    const html = NpPrefs.get('notepad_online_content');
+    const goal = parseInt(NpPrefs.get('notepad_online_goal'), 10) || 0;
     if (!html || !html.trim()) return;
     const doc = newDocRecord(NpSanitize.html(html, { external: true }), '');
     doc.goal = goal;
@@ -4024,10 +4008,8 @@
     tmp.innerHTML = doc.html;
     doc.text = tmp.textContent || '';
     await NpStore.putDoc(doc);
-    try {
-      localStorage.removeItem('notepad_online_content');
-      localStorage.removeItem('notepad_online_goal');
-    } catch (e) { /* ignore */ }
+    NpPrefs.remove('notepad_online_content');
+    NpPrefs.remove('notepad_online_goal');
     docs.push(doc);
   }
 

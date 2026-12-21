@@ -58,13 +58,6 @@
     return px ? Math.round(px * 0.75 * 2) : null;
   }
 
-  function b64ToBytes(b64) {
-    const bin = atob(b64.replace(/\s/g, ''));
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
-  }
-
   async function imageBytes(img) {
     const src = img.getAttribute('src') || '';
     let bytes;
@@ -73,7 +66,7 @@
       const m = src.match(/^data:([^;,]+)(;base64)?,(.*)$/s);
       if (!m) return null;
       type = m[1];
-      bytes = m[2] ? b64ToBytes(m[3]) : new TextEncoder().encode(decodeURIComponent(m[3]));
+      bytes = m[2] ? NpBytes.fromB64(m[3]) : new TextEncoder().encode(decodeURIComponent(m[3]));
     } else {
       const res = await fetch(src);
       if (!res.ok) return null;
@@ -88,7 +81,7 @@
       c.height = img.naturalHeight || 200;
       c.getContext('2d').drawImage(img, 0, 0);
       const data = c.toDataURL('image/png');
-      bytes = b64ToBytes(data.split(',')[1]);
+      bytes = NpBytes.fromB64(data.split(',')[1]);
       ext = 'png';
     }
     return { bytes, ext, w: img.naturalWidth || 300, h: img.naturalHeight || 200 };
@@ -644,12 +637,6 @@
   const on = (el) => !!el && !/^(0|false|off|none)$/i.test(attr(el, 'val') || '');
   const escHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-  function bytesToB64(bytes) {
-    let bin = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    return btoa(bin);
-  }
-
   // Word works out each paragraph's and run's formatting from layers (ECMA-376
   // §17.7.2), each setting only what it names: the document's defaults, the
   // paragraph's style and the styles it is based on, the list level for a
@@ -967,7 +954,7 @@
       if (bytes) {
         // as a browser can show it (TIFF, EMF and WMF drawn as PNG), or left out and counted
         const pic = await NpImages.forWeb(bytes);
-        if (pic) src = 'data:' + pic.mime + ';base64,' + bytesToB64(pic.bytes);
+        if (pic) src = 'data:' + pic.mime + ';base64,' + NpBytes.toB64(pic.bytes);
         else leftOut++;
       }
       images.set(rid, src);

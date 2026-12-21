@@ -1,7 +1,26 @@
-// Accessibility, privacy, small screens and offline.
+// Accessibility, privacy, small screens, offline, and the code's own rules.
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { test, expect, openFile, waitToast } from './helpers.mjs';
+
+// Each of these is done in one place, so a new use cannot forget its care:
+// the browser's small storage throws in private windows and when blocked
+// (NpPrefs), base64 is NpBytes (both js/boot.js), a full disk is told by
+// NpStore.isFull.
+test('browser storage, base64 and "storage is full" each have one place', ({ browserName }) => {
+  test.skip(browserName !== 'chromium', 'no browser needed: once is enough');
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'js');
+  const found = [];
+  for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.js'))) {
+    const src = fs.readFileSync(path.join(dir, f), 'utf8').replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    if (f !== 'boot.js' && /\blocalStorage\b/.test(src)) found.push(f + ': localStorage');
+    if (f !== 'boot.js' && /\b(atob|btoa)\(/.test(src)) found.push(f + ': base64');
+    if (f !== 'store.js' && /\/quota\/i/.test(src)) found.push(f + ': quota');
+  }
+  expect(found).toEqual([]);
+});
 
 const AXE = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 async function axe(p) {

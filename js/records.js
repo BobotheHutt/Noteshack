@@ -150,7 +150,7 @@ const NpRecords = (() => {
 
   // the PDF tools' last style, as the browser keeps it
   function storedPdfStyle() {
-    try { return pdfStyle(JSON.parse(localStorage.getItem('np.pdfStyle') || '{}')); } catch (e) { return pdfStyle({}); }
+    return pdfStyle(NpPrefs.json('np.pdfStyle', {}));
   }
 
   // the person's own words for spell checking in one language: words only
@@ -162,11 +162,22 @@ const NpRecords = (() => {
   // as the browser keeps them; a damaged list is kept repaired
   function storedOwnWords(lang) {
     const key = 'np.dict.' + lang;
-    let raw = null, v = [];
-    try { raw = localStorage.getItem(key); v = JSON.parse(raw || '[]'); } catch (e) { v = []; }
-    const list = ownWords(v);
-    if (raw != null && JSON.stringify(list) !== raw) { try { localStorage.setItem(key, JSON.stringify(list)); } catch (e) { /* this time only */ } }
+    const raw = NpPrefs.get(key);
+    const list = ownWords(NpPrefs.json(key, []));
+    if (raw != null && JSON.stringify(list) !== raw) NpPrefs.setJson(key, list);
     return list;
+  }
+  // words the translator leaves as they are: each a line of at most 200
+  // characters, at most 1,000
+  function keepWords(v) {
+    const list = Array.isArray(v) ? v : [];
+    return list.filter((w) => isStr(w, 200) && w.trim() && !/[\r\n]/.test(w)).slice(0, 1000);
+  }
+  const storedKeepWords = () => keepWords(NpPrefs.json('np.translate.keep', []));
+  // the signature kept for next time: a PNG drawn here, nothing else
+  function storedSignature() {
+    const v = NpPrefs.get('np.signature');
+    return v && v.length <= 4e6 && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(v) ? v : null;
   }
 
   /* ----- documents ----- */
@@ -338,17 +349,11 @@ const NpRecords = (() => {
     return out;
   }
 
-  const b64ToBuf = (s) => {
-    const bin = atob(s);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out.buffer;
-  };
   // a font made from a scan's letters: bytes in the browser, base64 in a backup
   function fontBytes(v) {
     if (v instanceof ArrayBuffer) return v.byteLength && v.byteLength <= 1e7 ? v : null;
     if (typeof v === 'string' && v.length <= 1.4e7 && /^[A-Za-z0-9+/]+=*$/.test(v)) {
-      try { return b64ToBuf(v); } catch (e) { return null; }
+      try { return NpBytes.fromB64(v).buffer; } catch (e) { return null; }
     }
     return null;
   }
@@ -410,5 +415,5 @@ const NpRecords = (() => {
     Object.assign(target, checked);
   }
 
-  return { same, adopt, pageSettings, appSettings, pdfStyle, storedPdfStyle, ownWords, storedOwnWords, textDoc, pdfDoc, isId, isColor, isFontId, FONTS, PAPERS, MARGINS, DOC_DEFAULTS, WIDTHS, FAMILIES };
+  return { same, adopt, pageSettings, appSettings, pdfStyle, storedPdfStyle, ownWords, storedOwnWords, keepWords, storedKeepWords, storedSignature, textDoc, pdfDoc, isId, isColor, isFontId, FONTS, PAPERS, MARGINS, DOC_DEFAULTS, WIDTHS, FAMILIES };
 })();

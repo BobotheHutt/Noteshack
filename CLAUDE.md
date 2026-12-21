@@ -204,6 +204,13 @@ a note, never falling back to memory. A new storage call goes through `use`.
 The person's own spelling words (`np.dict.<lang>`) come in through
 `NpRecords.storedOwnWords`.
 
+**One place each** (v83; `tests/quality.spec.mjs` checks): the browser's
+small storage only through `NpPrefs` and base64 only through `NpBytes`
+(both `js/boot.js`, the first script); a full disk is `NpStore.isFull(e)`;
+a PDF document is copied by `copyPdfRecord` in `js/app.js`. Values read
+from `NpPrefs` that the app stores get their check in `js/records.js`
+(words to keep when translating, the saved signature too).
+
 Documents live only in the browser (IndexedDB). Safari users get a one-time
 note on adding Noteshack to the Dock or Home Screen (Safari may clear a
 site's data after 7 days without a visit). Everyone gets a note at the

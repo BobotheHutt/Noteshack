@@ -21,7 +21,7 @@
   const PSEUDO = { 'en-XA': 'ltr', 'ar-XB': 'rtl' };
   const KEY = 'np.uilang';
 
-  function saved() { try { return localStorage.getItem(KEY) || 'auto'; } catch (e) { return 'auto'; } }
+  function saved() { return NpPrefs.get(KEY) || 'auto'; }
   function fromBrowser() {
     for (const l of navigator.languages || [navigator.language || 'en']) {
       const b = String(l).split('-')[0].toLowerCase();
@@ -141,7 +141,7 @@
   }
 
   function setLang(code) {
-    try { if (code === 'auto') localStorage.removeItem(KEY); else localStorage.setItem(KEY, code); } catch (e) { /* this visit only */ }
+    if (code === 'auto') NpPrefs.remove(KEY); else NpPrefs.set(KEY, code);
   }
 
   window.NpI18n = {

@@ -133,6 +133,9 @@ export const test = base.extend({
         const words = JSON.parse(localStorage.getItem(k));
         if (!NpRecords.same(NpRecords.ownWords(words), words)) out.push('own words ' + k);
       }
+      const keep = JSON.parse(localStorage.getItem('np.translate.keep') || 'null');
+      if (keep && !NpRecords.same(NpRecords.keepWords(keep), keep)) out.push('words to keep');
+      if (localStorage.getItem('np.signature') && !NpRecords.storedSignature()) out.push('signature');
       return out;
     }).catch(() => []);
     expect(repaired, 'records the app stored that its own checks had to repair').toEqual([]);

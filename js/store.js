@@ -201,8 +201,11 @@
     return (await use((db) => req(db.transaction('versions').objectStore('versions').get(vid)))) || null;
   }
 
+  // the browser's storage is full (a write failed for want of space)
+  const isFull = (e) => /quota/i.test(String(e && e.name) + e);
+
   window.NpStore = {
-    open,
+    open, isFull,
     get persistent() { return !!db; },
     allDocs, getDoc, getSources, putDoc, deleteDoc,
     addVersion, listVersions, getVersion

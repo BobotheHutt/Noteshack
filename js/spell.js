@@ -99,7 +99,7 @@
     if (!added.has(lang)) added.set(lang, new Set());
     added.get(lang).add(word);
     const list = NpRecords.storedOwnWords(lang);
-    if (!list.includes(word)) { list.push(word); try { localStorage.setItem(OWN_KEY + lang, JSON.stringify(NpRecords.ownWords(list))); } catch (e) { /* kept for this visit */ } }
+    if (!list.includes(word)) { list.push(word); NpPrefs.setJson(OWN_KEY + lang, NpRecords.ownWords(list)); /* else kept for this visit */ }
     if (known.has(lang)) known.get(lang).set(word, true);
     // a worker given the list after this is already given the word
     if (loaded.has(lang)) await call(lang, { op: 'add', lang, words: [word] });
