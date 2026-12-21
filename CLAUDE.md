@@ -163,6 +163,20 @@ heading goes with what follows. The header, footer and page numbers
 faintly on the editor's page. `@page` margins are 0: the pages carry
 them. Word files read and write them as Word's own headers, footers and
 PAGE / NUMPAGES fields (`tests/pages.spec.mjs`, `tests/docx-edges.spec.mjs`).
+**Landscape and spacing** (v88): page setting `orientation` (`landscape`
+or left out) turns the page through `paperOf`, the one place that says a
+page's size; Word's `pgSz` is read by its shorter side for the paper and
+wider-than-tall for landscape (a landscape A4 file once opened as Letter).
+Page setting `spaceAfter` (points) is the space after each paragraph
+(`--doc-after`; Word: each `p` without its own). The toolbar's **Line and
+paragraph spacing** sets `margin-top`, `margin-bottom` and `line-height`
+on the selected paragraphs. That change is **a step of the app's own on
+the Undo list** (`ownStep`/`ownUndo` in `app.js`): the browser's way of
+putting back changed blocks (`insertHTML`) merges or nests them in Chrome
+and Safari in every form tried (December 2026), so the app keeps the
+step, and Undo or Redo (keys, the browser's `historyUndo`, the menu and
+toolbar) take it while the document is exactly as the step left it, the
+browser's own steps first otherwise (`tests/spacing.spec.mjs`).
 Deleting
 a row or column takes all the cell covers, as Word does; merging and
 splitting cells is not there yet. A new file goes into
