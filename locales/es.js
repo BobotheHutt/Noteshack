@@ -598,6 +598,8 @@ NpI18n.add({
   "Replaced {n} matches": {"one": "{n} coincidencia reemplazada", "other": "{n} coincidencias reemplazadas"},
   "Backup downloaded ({n} documents)": {"one": "Copia de seguridad descargada ({n} documento)", "other": "Copia de seguridad descargada ({n} documentos)"},
   "Restored {n} documents": {"one": "{n} documento restaurado", "other": "{n} documentos restaurados"},
+  "Storage is full, so restoring stopped after {n} documents. Delete old documents, then restore the same file again: the ones already here are skipped.": {"one": "El almacenamiento está lleno, así que la restauración se detuvo tras {n} documento. Elimina documentos antiguos y vuelve a restaurar el mismo archivo: los que ya están aquí se omiten.", "other": "El almacenamiento está lleno, así que la restauración se detuvo tras {n} documentos. Elimina documentos antiguos y vuelve a restaurar el mismo archivo: los que ya están aquí se omiten."},
+  "Could not make the backup: {reason}": "No se pudo hacer la copia de seguridad: {reason}",
   "({n} already here)": {"one": "({n} ya estaba aquí)", "other": "({n} ya estaban aquí)"},
   "{n} damaged items were left out.": {"one": "Se omitió {n} elemento dañado.", "other": "Se omitieron {n} elementos dañados."},
   "{n} documents could not be restored.": {"one": "No se pudo restaurar {n} documento.", "other": "No se pudieron restaurar {n} documentos."},

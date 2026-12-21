@@ -23,7 +23,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.21-73';
+  const APP_VERSION = '2026.12.21-74';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -3570,25 +3570,83 @@
     toast(_('Copy created'));
   }
 
+  // A backup is JSON with one document to a line, written a document at a
+  // time (a browser cannot hold a whole large library as one piece of text),
+  // and read back the same way (readBackup).
   async function backupAll() {
     // the open document as it is now, even if storing its changes failed
     const unsaved = (await saveNow()) ? null : current;
-    const all = [];
-    for (const s of await NpStore.allDocs()) {
-      const d = unsaved && s.id === unsaved.id ? unsaved : s;
-      if (d.type !== 'pdf') { all.push(d); continue; }
-      // the file itself, and fonts made from a scan's letters, as base64
-      const scanFonts = d.scanFonts ? Object.fromEntries(Object.entries(d.scanFonts).filter(([, v]) => v instanceof ArrayBuffer).map(([k, v]) => [k, bufToB64(v)])) : undefined;
-      all.push(Object.assign({}, d, { sources: ((await NpStore.getSources(d)) || []).map(bufToB64) }, scanFonts ? { scanFonts } : {}));
+    const parts = [];
+    let n = 0;
+    try {
+      parts.push(JSON.stringify({ app: 'notepad-online', format: 1, exported: new Date().toISOString() }).slice(0, -1) + ',"docs":[\n');
+      for (const s of await NpStore.allDocs()) {
+        const d = unsaved && s.id === unsaved.id ? unsaved : s;
+        if (n++) parts.push(',\n');
+        if (d.type !== 'pdf') { parts.push(new Blob([JSON.stringify(d)])); continue; }
+        // the file itself, and fonts made from a scan's letters, as base64
+        const scanFonts = d.scanFonts ? Object.fromEntries(Object.entries(d.scanFonts).filter(([, v]) => v instanceof ArrayBuffer).map(([k, v]) => [k, bufToB64(v)])) : undefined;
+        const rec = Object.assign({}, d, { sources: undefined }, scanFonts ? { scanFonts } : {});
+        const sources = (await NpStore.getSources(d)) || [];
+        parts.push(JSON.stringify(rec).slice(0, -1) + ',"sources":[');
+        sources.forEach((buf, i) => parts.push(new Blob([(i ? ',"' : '"') + bufToB64(buf) + '"'])));
+        parts.push(']}');
+      }
+      parts.push('\n]}\n');
+    } catch (e) {
+      toast(_('Could not make the backup: {reason}', { reason: (e && e.message) || e }), 8000);
+      return;
     }
-    const data = { app: 'notepad-online', format: 1, exported: new Date().toISOString(), docs: all };
     const stamp = new Date().toISOString().slice(0, 10);
-    download(new Blob([JSON.stringify(data)], { type: 'application/json' }), 'noteshack-backup-' + stamp + '.json');
-    toast(_n(all.length, 'Backup downloaded ({n} document)', 'Backup downloaded ({n} documents)'));
+    download(new Blob(parts, { type: 'application/json' }), 'noteshack-backup-' + stamp + '.json');
+    toast(_n(n, 'Backup downloaded ({n} document)', 'Backup downloaded ({n} documents)'));
     setNum(BACKUP_SINCE, 0);
     setNum(BACKUP_LATERS, 0);
     const note = document.querySelector('.backup-note');
     if (note) note.remove();
+  }
+
+  // A backup's lines, read a piece of the file at a time
+  async function* fileLines(file) {
+    const reader = file.stream().pipeThrough(new TextDecoderStream()).getReader();
+    let rest = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      rest += value;
+      let i;
+      while ((i = rest.indexOf('\n')) >= 0) { yield rest.slice(0, i); rest = rest.slice(i + 1); }
+    }
+    if (rest) yield rest;
+  }
+
+  // A backup's documents, one at a time: a line each (null for one that
+  // cannot be read). Older backups, all on one line, are read whole.
+  // Throws when the file is not a backup.
+  async function* readBackup(file) {
+    const NOT = new Error('not a backup');
+    const lines = fileLines(file);
+    const first = await lines.next();
+    if (first.done) throw NOT;
+    let head = null;
+    if (/"docs":\[$/.test(first.value)) { try { head = JSON.parse(first.value + ']}'); } catch (e) { /* below */ } }
+    if (!head) {
+      // the older layout: the whole file is the JSON
+      let all = first.value;
+      for await (const l of lines) all += '\n' + l;
+      let data;
+      try { data = JSON.parse(all); } catch (e) { throw NOT; }
+      // (the backup format keeps the app's first name, so older backups still load)
+      if (!data || data.app !== 'notepad-online' || !Array.isArray(data.docs)) throw NOT;
+      yield* data.docs;
+      return;
+    }
+    if (head.app !== 'notepad-online') throw NOT;
+    for await (let l of lines) {
+      if (l === ']}' || l === '') continue;
+      if (l.endsWith(',')) l = l.slice(0, -1);
+      try { yield JSON.parse(l); } catch (e) { yield null; }
+    }
   }
 
   function bufToB64(buf) {
@@ -3606,43 +3664,53 @@
   }
 
   async function restoreBackupFile(file) {
-    let data;
-    try { data = JSON.parse(await file.text()); } catch (e) { toast(_('That is not a Noteshack backup file.')); return; }
-    // (the backup format keeps the app's first name, so older backups still load)
-    if (!data || data.app !== 'notepad-online' || !Array.isArray(data.docs)) { toast(_('That is not a Noteshack backup file.')); return; }
     let added = 0;
     let skipped = 0;
     let failed = 0;
     let left = 0; // items that were damaged, left out
-    for (const raw of data.docs) {
-      const existing = raw && typeof raw === 'object' ? docs.find((d) => d.id === raw.id) : null;
-      if (existing && existing.updated === raw.updated && (raw.type === 'pdf' || existing.html === raw.html)) { skipped++; continue; }
-      // every entry is checked as a whole (js/records.js), the way an open document is
-      let checked = null;
-      try {
-        checked = raw && raw.type === 'pdf'
-          ? NpRecords.pdfDoc(Object.assign({}, raw, { sources: Array.isArray(raw.sources) ? raw.sources.map(b64ToBuf) : null }), { defaults: settings.defaults })
-          : NpRecords.textDoc(raw, settings.defaults);
-      } catch (e) { checked = null; /* not base64 */ }
-      if (!checked) { failed++; continue; }
-      const doc = checked.doc;
-      doc.id = existing || !NpRecords.isId(raw.id) ? uid() : raw.id;
-      doc.lastVersion = 0;
-      // a translation's review is not carried over: its originals stay with the first copy
-      delete doc.translation;
-      if (doc.type !== 'pdf') doc.html = NpSanitize.html(doc.html);
-      try { await NpStore.putDoc(doc); } catch (e) { failed++; continue; }
-      docs.push(doc);
-      added++;
-      left += checked.dropped;
+    let full = false; // storage full: stopped there
+    try {
+      for await (const raw of readBackup(file)) {
+        const existing = raw && typeof raw === 'object' ? docs.find((d) => d.id === raw.id) : null;
+        if (existing && existing.updated === raw.updated && (raw.type === 'pdf' || existing.html === raw.html)) { skipped++; continue; }
+        // every entry is checked as a whole (js/records.js), the way an open document is
+        let checked = null;
+        try {
+          checked = raw && raw.type === 'pdf'
+            ? NpRecords.pdfDoc(Object.assign({}, raw, { sources: Array.isArray(raw.sources) ? raw.sources.map(b64ToBuf) : null }), { defaults: settings.defaults })
+            : NpRecords.textDoc(raw, settings.defaults);
+        } catch (e) { checked = null; /* not base64 */ }
+        if (!checked) { failed++; continue; }
+        const doc = checked.doc;
+        doc.id = existing || !NpRecords.isId(raw.id) ? uid() : raw.id;
+        doc.lastVersion = 0;
+        // a translation's review is not carried over: its originals stay with the first copy
+        delete doc.translation;
+        if (doc.type !== 'pdf') doc.html = NpSanitize.html(doc.html);
+        try { await NpStore.putDoc(doc); } catch (e) {
+          // storage full: the rest would fail too
+          if (/quota/i.test(String(e && e.name) + e)) { full = true; break; }
+          failed++;
+          continue;
+        }
+        docs.push(doc);
+        added++;
+        left += checked.dropped;
+      }
+    } catch (e) {
+      if (!added && !skipped && !failed) { toast(_('That is not a Noteshack backup file.')); return; }
+      failed++; // the rest of the file could not be read
     }
     sortDocs();
     renderDocList();
+    if (full) {
+      toast(_n(added, 'Storage is full, so restoring stopped after {n} document. Delete old documents, then restore the same file again: the ones already here are skipped.', 'Storage is full, so restoring stopped after {n} documents. Delete old documents, then restore the same file again: the ones already here are skipped.'), 12000);
+      return;
+    }
     toast([_n(added, 'Restored {n} document', 'Restored {n} documents') + (skipped ? ' ' + _n(skipped, '({n} already here)', '({n} already here)') : ''),
       left ? _n(left, '{n} damaged item was left out.', '{n} damaged items were left out.') : '',
       failed ? _n(failed, '{n} document could not be restored.', '{n} documents could not be restored.') : ''].filter(Boolean).join(' '), left || failed ? 8000 : undefined);
   }
-
 
   $('#file-backup').addEventListener('change', (e) => {
     const f = e.target.files[0];

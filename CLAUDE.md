@@ -135,7 +135,9 @@ restores a backup with something wrong in every place. Output is built so a
 bad value can do nothing anyway: colours only as `#rrggbb`, numbers as
 numbers, font ids checked before they become addresses, ids escaped in
 selectors, lookups by own key. Backups carry PDFs' scan text and the fonts
-made from a scan's letters (base64).
+made from a scan's letters (base64). A backup is JSON with one document to a line,
+written and read a document at a time (`backupAll`, `readBackup`): a
+browser cannot hold a large library as one string. Keep that layout.
 
 **Protected PDFs (`js/protect.js`, `takeIn` in `js/pdf.js`).** Every PDF
 comes in through `takeIn`. qpdf (vendored, `js/qpdf-worker.js`, loaded on
@@ -219,8 +221,8 @@ out in the browser, nothing sent:
 ## Open work
 
 0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69), #4 (v70),
-   #2 (v71), #6 (v72) and #1 (v73) are done. Next, one at a time with the
-   owner agreeing each plan: 7–13, then the improvements. Tick them off there as they land.
+   #2 (v71), #6 (v72), #1 (v73) and #7 (v74) are done. Next, one at a time
+   with the owner agreeing each plan: 8–13, then the improvements. Tick them off there as they land.
 1. Later, only if asked: translation with your own key (DeepL, Google…); a
    Buy Me a Coffee link.
 2. Reading a scan in WebKit once found no text (not seen again). A test

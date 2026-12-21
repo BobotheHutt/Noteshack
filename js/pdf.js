@@ -574,6 +574,14 @@
     if (checked && checked.fixed) api.changed();
   }
 
+  // Work on a page says what it is doing in the status bar, but only while
+  // its document is open: work finishing after it was left (another
+  // document opened) must not write over that one's status.
+  function busy(text, info) {
+    if (!S.rec || (info && S.info.get(info.entry.uid) !== info)) return;
+    api.status(text, 'pending');
+  }
+
   function close() {
     S.prot = [];
     const mb = $('#pdf-toolbar [data-pdf="marks"]');
@@ -1878,7 +1886,7 @@
       if (ref === undefined) {
         if (name) ref = await NpFonts.fromName(name, { bold: it.bold, italic: it.italic });
         if (!ref) {
-          api.status(_('Matching the font…'), 'pending');
+          busy(_('Matching the font…'), info);
           // more words make a surer match: this phrase plus others on the page
           // set at the same size and weight
           const sw = (ws) => { const v = ws.map((w) => w.sw).filter((x) => x > 0).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : null; };
@@ -2173,7 +2181,7 @@
     await tesseract();
     if (!OCR.pools.has(lang)) {
       const pool = (async () => {
-        api.status(_('Getting text recognition ready…'), 'pending');
+        busy(_('Getting text recognition ready…'));
         const sch = Tesseract.createScheduler();
         // starting up counts too: a reader can hang while it loads
         const ws = await inTime(Promise.all(Array.from({ length: poolSize() }, () => newReader('fast', lang))), () => {});
@@ -3216,7 +3224,7 @@
       const sc = smallCapsOf(q.t.words, cd, c.width, c.height, K, q.ink.bg);
       if (sc) { q.caps = sc.ratio; q.t = Object.assign({}, q.t, { words: sc.words }); }
     }
-    api.status(_('Matching the fonts…'), 'pending');
+    busy(_('Matching the fonts…'), info);
     const out = [];
     const rgb = (hex) => [1, 3, 5].map((p) => parseInt(hex.slice(p, p + 2), 16));
     for (const bold of [false, true]) {
@@ -3365,7 +3373,7 @@
     if (!list.length) return;
     const before = before0 || snap();
     if (erased) {
-      api.status(_('Finding the pen strokes…'), 'pending');
+      busy(_('Finding the pen strokes…'));
       for (const it of list) {
         const info = S.info.get(it.page);
         if (!it.parts && info && info.page) { try { it.parts = await handParts(info, it); } catch (e) { it.parts = null; } }
@@ -3784,7 +3792,7 @@
     if (!todo.length) return;
     if (!scanFontLib) scanFontLib = Promise.all([loadScript(VENDOR + 'opentype/opentype.min.js'), loadScript('js/scanfont.js?' + window.NP_V)]);
     await scanFontLib;
-    api.status(_('Making fonts from the scan’s letters…'), 'pending');
+    busy(_('Making fonts from the scan’s letters…'));
     for (const [key, per] of todo) {
       const [id, weight, style] = key.split(':');
       try {
