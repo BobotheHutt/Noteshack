@@ -20,7 +20,8 @@
    NpRecords.adopt(record, doc)          puts a checked copy back into the record
    NpRecords.same(a, b)                  the same plain data, in any key order
    NpRecords.isId(v), isColor(v), isFontId(v), FONTS, PAPERS, MARGINS,
-   DOC_DEFAULTS, WIDTHS, FAMILIES */
+   DOC_DEFAULTS, WIDTHS, FAMILIES, EDGE_ALIGNS, NUMBER_PLACES, NUMBER_STYLES,
+   MAX_EDGE */
 const NpRecords = (() => {
   'use strict';
 
@@ -29,6 +30,11 @@ const NpRecords = (() => {
   const FONTS = ['sans', 'arial', 'verdana', 'trebuchet', 'georgia', 'times', 'garamond', 'mono'];
   const PAPERS = ['letter', 'a4'];
   const MARGINS = ['narrow', 'normal', 'wide'];
+  // headers, footers and page numbers (Page setup): where they stand
+  const EDGE_ALIGNS = ['left', 'center', 'right'];
+  const NUMBER_PLACES = ['top-left', 'top-center', 'top-right', 'bottom-left', 'bottom-center', 'bottom-right'];
+  const NUMBER_STYLES = ['n', 'page-n', 'n-of'];
+  const MAX_EDGE = 300;
   const DOC_DEFAULTS = Object.freeze({ font: 'sans', size: 12, lineHeight: 1.5, paper: 'letter', margins: 'normal' });
   const FAMILIES = ['sans', 'serif', 'mono'];
   const WIDTHS = [0.5, 1, 1.5, 2, 3, 4, 6, 8, 12];
@@ -107,6 +113,14 @@ const NpRecords = (() => {
     };
     // a Word file's own margins (top, right, bottom, left, inches)
     if (Array.isArray(r.marginsIn) && r.marginsIn.length === 4 && r.marginsIn.every((v) => isNum(v, 0, 20))) out.marginsIn = r.marginsIn.slice();
+    // a line of plain text at the top and the bottom of every page, and page
+    // numbers; firstOff leaves them all off the first page
+    for (const k of ['header', 'footer']) {
+      const v = r[k];
+      if (isObj(v) && isStr(v.text, MAX_EDGE) && v.text.trim() && !/[\u0000-\u001f]/.test(v.text) && EDGE_ALIGNS.includes(v.align)) out[k] = { text: v.text, align: v.align };
+    }
+    if (isObj(r.numbers) && NUMBER_PLACES.includes(r.numbers.at) && NUMBER_STYLES.includes(r.numbers.style)) out.numbers = { at: r.numbers.at, style: r.numbers.style };
+    if (r.firstOff === true && (out.header || out.footer || out.numbers)) out.firstOff = true;
     return out;
   }
 
@@ -415,5 +429,5 @@ const NpRecords = (() => {
     Object.assign(target, checked);
   }
 
-  return { same, adopt, pageSettings, appSettings, pdfStyle, storedPdfStyle, ownWords, storedOwnWords, keepWords, storedKeepWords, storedSignature, textDoc, pdfDoc, isId, isColor, isFontId, FONTS, PAPERS, MARGINS, DOC_DEFAULTS, WIDTHS, FAMILIES };
+  return { same, adopt, pageSettings, appSettings, pdfStyle, storedPdfStyle, ownWords, storedOwnWords, keepWords, storedKeepWords, storedSignature, textDoc, pdfDoc, isId, isColor, isFontId, FONTS, PAPERS, MARGINS, DOC_DEFAULTS, WIDTHS, FAMILIES, EDGE_ALIGNS, NUMBER_PLACES, NUMBER_STYLES, MAX_EDGE };
 })();

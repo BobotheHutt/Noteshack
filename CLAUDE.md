@@ -150,7 +150,20 @@ drawn up to 3× for small letters, dark areas turned dark on light first,
 lines joined into paragraphs unless the next line's first word would have
 fitted) and puts the text below the picture's line after an empty
 paragraph (without it Chrome and Safari join the first paragraph onto
-that line), in one Undo step (`tests/picture-text.spec.mjs`). Deleting
+that line), in one Undo step (`tests/picture-text.spec.mjs`).
+**Pages** (v87, `js/pages.js`): a text document prints (and Export → PDF
+prints) as pages the app lays out, since only Chrome can number pages by
+itself: blocks fill a page; one that does not fit is split (a paragraph
+between lines, found from its characters' boxes; a list between items,
+numbering on, the rest of an item with no bullet; a table between rows,
+its header row again; a quote between paragraphs) or moves on, and a
+heading goes with what follows. The header, footer and page numbers
+(page settings `header`, `footer`, `numbers`, `firstOff`, checked in
+`records.js`; plain text, one line each) go in the margins, and show
+faintly on the editor's page. `@page` margins are 0: the pages carry
+them. Word files read and write them as Word's own headers, footers and
+PAGE / NUMPAGES fields (`tests/pages.spec.mjs`, `tests/docx-edges.spec.mjs`).
+Deleting
 a row or column takes all the cell covers, as Word does; merging and
 splitting cells is not there yet. A new file goes into
 `index.html`, `sw.js`'s list and its release number like the rest.

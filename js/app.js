@@ -28,7 +28,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.21-86';
+  const APP_VERSION = '2026.12.21-87';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -510,7 +510,13 @@
     if (!(await leaveCurrent())) return null;
     await dropBlankCurrent();
     const doc = newDocRecord(html, title);
-    if (opts.settings) doc.settings = NpRecords.pageSettings(Object.assign({}, doc.settings, opts.settings), settings.defaults);
+    // a file's header, footer and page numbers are its own: none from the
+    // defaults when it has none
+    if (opts.settings) {
+      const base = Object.assign({}, doc.settings);
+      for (const k of ['header', 'footer', 'numbers', 'firstOff']) delete base[k];
+      doc.settings = NpRecords.pageSettings(Object.assign(base, opts.settings), settings.defaults);
+    }
     const tmp = document.createElement('div');
     tmp.innerHTML = html.replace(/<\/(p|h[1-6]|li|div|pre|blockquote|tr)>/g, '$&\n');
     doc.text = tmp.textContent || '';
@@ -2317,6 +2323,18 @@
     const s = docSettings();
     const font = el('select', { class: 'input' }, FONTS.map((f) => el('option', { value: f.key, selected: f.key === s.font }, f.label)));
     const size = el('select', { class: 'input' }, SIZES.map((n) => el('option', { value: n, selected: n === s.size }, n + ' pt')));
+    // a line of text at the top or bottom of every page, and where it stands
+    const ALIGN_LABELS = { left: _('Left'), center: _('Center'), right: _('Right') };
+    const edgeField = (k, label, v) => el('div', { class: 'field' }, el('span', { id: 'ps-' + k + '-label' }, label),
+      el('div', { class: 'edge-row' },
+        el('input', { class: 'input', id: 'ps-' + k, type: 'text', maxlength: NpRecords.MAX_EDGE, value: v ? v.text : '', 'aria-labelledby': 'ps-' + k + '-label', placeholder: _('None') }),
+        el('select', { class: 'input', id: 'ps-' + k + '-align', 'aria-label': _('{part} alignment', { part: label }) }, NpRecords.EDGE_ALIGNS.map((a) => el('option', { value: a, selected: a === (v ? v.align : k === 'header' ? 'right' : 'center') }, ALIGN_LABELS[a])))));
+    const PLACE_LABELS = { 'top-left': _('Top left'), 'top-center': _('Top center'), 'top-right': _('Top right'), 'bottom-left': _('Bottom left'), 'bottom-center': _('Bottom center'), 'bottom-right': _('Bottom right') };
+    const numAt = el('select', { class: 'input', id: 'ps-numbers' }, el('option', { value: '', selected: !s.numbers }, _('None')),
+      NpRecords.NUMBER_PLACES.map((a) => el('option', { value: a, selected: !!s.numbers && s.numbers.at === a }, PLACE_LABELS[a])));
+    const STYLE_LABELS = { n: '1', 'page-n': _('Page {n}', { n: 1 }), 'n-of': _('Page {n} of {total}', { n: 1, total: 3 }) };
+    const numStyle = el('select', { class: 'input', id: 'ps-number-style' }, NpRecords.NUMBER_STYLES.map((a) => el('option', { value: a, selected: (s.numbers ? s.numbers.style : 'n') === a }, STYLE_LABELS[a])));
+    const firstOff = el('input', { type: 'checkbox', class: 'switch', id: 'ps-first-off', checked: !!s.firstOff });
     const body = el('div', { class: 'stack' },
       el('div', { class: 'row2' },
         el('label', { class: 'field' }, el('span', {}, _('Font')), font),
@@ -2324,6 +2342,12 @@
       el('div', { class: 'field' }, el('span', {}, _('Line spacing')), radioGroup('lh', LINE_HEIGHTS.map((n) => [n, n === 1 ? _('Single') : n === 2 ? _('Double') : String(n)]), s.lineHeight)),
       el('div', { class: 'field' }, el('span', {}, _('Paper size')), radioGroup('paper', Object.entries(PAPER).map(([k, v]) => [k, v.label]), s.paper)),
       el('div', { class: 'field' }, el('span', {}, _('Margins')), radioGroup('margins', Object.entries(MARGINS).map(([k, v]) => [k, v.label]), s.margins)),
+      edgeField('header', _('Header'), s.header),
+      edgeField('footer', _('Footer'), s.footer),
+      el('div', { class: 'row2' },
+        el('label', { class: 'field' }, el('span', {}, _('Page numbers')), numAt),
+        el('label', { class: 'field' }, el('span', {}, _('Shown as')), numStyle)),
+      el('label', { class: 'toggle-row' }, el('span', {}, _('Not on the first page')), firstOff),
       el('label', { class: 'toggle-row' }, el('span', {}, _('Use these settings for new documents')), el('input', { type: 'checkbox', class: 'switch', id: 'ps-default' })));
     const v = await dialog({ title: _('Page setup'), body, actions: [{ label: _('Cancel'), value: '' }, { label: _('Apply'), value: 'ok', primary: true }] });
     if (v !== 'ok') return;
@@ -2335,6 +2359,10 @@
     };
     // a Word file's own margins stay unless another preset is chosen
     if (s.marginsIn && next.margins === s.margins) next.marginsIn = s.marginsIn;
+    // (pageSettings leaves out an empty header or footer, and the rest when they are off)
+    for (const k of ['header', 'footer']) next[k] = { text: body.querySelector('#ps-' + k).value.replace(/[\u0000-\u001f]+/g, ' ').trim(), align: body.querySelector('#ps-' + k + '-align').value };
+    if (numAt.value) next.numbers = { at: numAt.value, style: numStyle.value };
+    next.firstOff = firstOff.checked;
     current.settings = NpRecords.pageSettings(next, settings.defaults);
     if (body.querySelector('#ps-default').checked) { settings.defaults = NpRecords.pageSettings(next); saveSettings(); }
     applyDocSettings();
@@ -2548,7 +2576,7 @@
         '</title>\n<style>\n' + exportCss() + '\n</style>\n</head>\n<body>\n<article>' + unmarked(serialize()) + '</article>\n</body>\n</html>\n'], { type: 'text/html;charset=utf-8' }));
     }
     const s = docSettings();
-    return out(await NpDocx.export(editor, { title: name, fontCss: fontByKey(s.font).css, size: s.size, lineHeight: s.lineHeight, page: s.paper, margins: s.margins, marginsIn: s.marginsIn, lang: docLang(doc) }));
+    return out(await NpDocx.export(editor, { title: name, fontCss: fontByKey(s.font).css, size: s.size, lineHeight: s.lineHeight, page: s.paper, margins: s.margins, marginsIn: s.marginsIn, header: s.header, footer: s.footer, numbers: s.numbers, firstOff: s.firstOff, lang: docLang(doc) }));
   }
 
   // A PDF's words as paragraphs, page by page: [[{ tag, runs: [{ text, bold }] }]].
@@ -2704,7 +2732,7 @@
         if (ok && f.imported) {
           const v = await dialog({
             title: _('Save over “{name}”?', { name: f.name }),
-            body: el('p', { class: 'dlg-text' }, _('Noteshack opened the everyday parts of this file. Anything it could not open (comments, tracked changes, headers and footers, text boxes, a page’s scripts) would be lost from the file. Save as keeps the original as it is.')),
+            body: el('p', { class: 'dlg-text' }, _('Noteshack opened the everyday parts of this file. Anything it could not open (comments, tracked changes, pictures and tables in headers and footers, text boxes, a page’s scripts) would be lost from the file. Save as keeps the original as it is.')),
             actions: [{ label: _('Cancel'), value: '' }, { label: _('Save as…'), value: 'as' }, { label: _('Save over it'), value: 'over', primary: true }]
           });
           if (v === 'as') return saveAs();
@@ -2739,9 +2767,24 @@
 
   /* ----- printing ----- */
 
-  function printDoc() {
+  // A text document prints as pages the app lays out (js/pages.js): with
+  // its header, footer and page numbers, the same in every browser, and
+  // none of the browser's own (the date, the web address).
+  async function printDoc() {
     hideImageFrame();
     closeFind(false);
+    const s = docSettings();
+    await NpPages.layout(serialize(), {
+      settings: s, paper: paperOf(s), margins: marginCss(s), font: fontByKey(s.font).css,
+      size: (+s.size || 12) + 'pt', lineHeight: +s.lineHeight || 1.5, lang: editor.lang, dir: editor.dir
+    });
+    const done = () => {
+      document.body.classList.remove('printing-sheets');
+      const pages = $('#print-sheets');
+      if (pages) pages.remove();
+    };
+    window.addEventListener('afterprint', done, { once: true });
+    document.body.classList.add('printing-sheets');
     const prev = document.title;
     if (current) document.title = displayTitle(current);
     window.print();
@@ -3288,10 +3331,26 @@
     st.setProperty('--paper-w', paperOf(s).w);
     st.setProperty('--paper-h', paperOf(s).h);
     st.setProperty('--paper-pad', marginCss(s));
-    $('#page-rule').textContent = '@page { size: ' + paperOf(s).css + '; margin: ' + marginCss(s) + '; }';
+    // the margins are the pages' own (js/pages.js), so the browser adds none
+    $('#page-rule').textContent = '@page { size: ' + paperOf(s).css + '; margin: 0; }';
+    showEdges(s);
     // until the cursor lands somewhere, the toolbar shows the document's defaults
     tbFont.value = s.font;
     tbSize.value = String(s.size);
+  }
+
+  // The header and footer, faint at the top and bottom of the page (with #
+  // for the numbers); a click on either opens Page setup.
+  function showEdges(s) {
+    $$('#page > .page-edge').forEach((n) => n.remove());
+    for (const where of ['top', 'bottom']) {
+      const box = NpPages.edges(s, where, null, null);
+      if (!box) continue;
+      box.title = _('Header and footer: click to change them in Page setup');
+      box.addEventListener('click', pageSetupDialog);
+      if (where === 'top') page.prepend(box); else page.append(box);
+      NpPages.place(box, editor);
+    }
   }
 
   // View → Formatting marks: a ¶ where each paragraph ends (styles.css).

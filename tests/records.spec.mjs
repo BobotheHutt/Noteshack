@@ -61,7 +61,8 @@ test('a tampered backup restores clean: defaults where values were bad, damaged 
   // the text document: each bad setting is the user's default, the rest kept
   await p.locator('.doc-item', { hasText: 'Tampered text' }).click();
   await expect(p.locator('#editor')).toContainText('Hello');
-  expect(await p.evaluate(() => document.getElementById('page-rule').textContent)).toBe('@page { size: A4; margin: 1in; }');
+  expect(await p.evaluate(() => document.getElementById('page-rule').textContent)).toBe('@page { size: A4; margin: 0; }');
+  expect(await p.evaluate(() => document.getElementById('page').style.getPropertyValue('--paper-pad'))).toBe('1in');
   const html = await (async () => { const dl = await saveAsType(p, 'html'); return fs.readFileSync(await dl.path(), 'utf8'); })();
   expect(html).not.toContain('<script');
   expect(html).toContain('font-size:11pt');
@@ -118,7 +119,8 @@ test('bad settings kept in the browser are replaced, not used', async ({ app: p 
     localStorage.setItem('np.pdfStyle', JSON.stringify({ color: 'red;background:url(x)', family: 'constructor', size: -4, inkWidth: '9' }));
   });
   await p.reload(); await p.waitForSelector('body.ready');
-  expect(await p.evaluate(() => document.getElementById('page-rule').textContent)).toBe('@page { size: letter; margin: 1in; }');
+  expect(await p.evaluate(() => document.getElementById('page-rule').textContent)).toBe('@page { size: letter; margin: 0; }');
+  expect(await p.evaluate(() => document.getElementById('page').style.getPropertyValue('--paper-pad'))).toBe('1in');
   await p.setInputFiles('#file-open', fixture('letter.pdf'));
   await p.waitForSelector('.pdf-page canvas');
   await p.click('[data-pdf-tool="text"]');
@@ -150,8 +152,12 @@ test('each check accepts what the app writes and repairs everything else', async
     }, o));
     const text = (it) => pdf({ items: [Object.assign({ id: 'i1', type: 'text', page: 'a1', x: 1, y: 2, size: 12, family: 'sans', color: '#111111', text: 'a' }, it)] });
     return {
-      settingsOk: R.pageSettings({ font: 'times', size: 10.5, lineHeight: 1.15, paper: 'a4', margins: 'narrow', marginsIn: [1, 1.25, 1, 1.25] }),
-      settingsBad: R.pageSettings({ font: '__proto__', size: Infinity, lineHeight: '2', paper: 'constructor', margins: 'x', marginsIn: [1, 1] }, { paper: 'a4', size: 9 }),
+      settingsOk: R.pageSettings({ font: 'times', size: 10.5, lineHeight: 1.15, paper: 'a4', margins: 'narrow', marginsIn: [1, 1.25, 1, 1.25],
+        header: { text: 'Acme · Report', align: 'left' }, footer: { text: 'Draft', align: 'right' }, numbers: { at: 'bottom-center', style: 'n-of' }, firstOff: true }),
+      settingsBad: R.pageSettings({ font: '__proto__', size: Infinity, lineHeight: '2', paper: 'constructor', margins: 'x', marginsIn: [1, 1],
+        header: { text: 5, align: 'left' }, footer: { text: 'two\nlines', align: 'left' }, numbers: { at: 'middle', style: 'n' }, firstOff: 'yes' }, { paper: 'a4', size: 9 }),
+      // nothing at the edges: "not on the first page" means nothing either
+      settingsBlank: R.pageSettings({ header: { text: '   ', align: 'center' }, footer: { text: 'x'.repeat(301), align: 'center' }, numbers: { at: 'top-left', style: 'roman' }, firstOff: true }),
       app: R.appSettings({ zoom: 3, sidebar: 'yes', lastDoc: '__proto__', voice: 7 }),
       style: R.pdfStyle({ hl: '#FDE047', white: 'white', boxWidth: 12 }),
       ids: ['abc123', 'constructor', 'a-b', '', 'x'.repeat(41)].map(R.isId),
@@ -171,7 +177,9 @@ test('each check accepts what the app writes and repairs everything else', async
       menuFonts: [...document.querySelectorAll('#tb-font option')].map((o) => o.value).filter(Boolean), knownFonts: R.FONTS
     };
   });
-  expect(r.settingsOk).toEqual({ font: 'times', size: 10.5, lineHeight: 1.15, paper: 'a4', margins: 'narrow', marginsIn: [1, 1.25, 1, 1.25] });
+  expect(r.settingsOk).toEqual({ font: 'times', size: 10.5, lineHeight: 1.15, paper: 'a4', margins: 'narrow', marginsIn: [1, 1.25, 1, 1.25],
+    header: { text: 'Acme · Report', align: 'left' }, footer: { text: 'Draft', align: 'right' }, numbers: { at: 'bottom-center', style: 'n-of' }, firstOff: true });
+  expect(r.settingsBlank).toEqual({ font: 'sans', size: 12, lineHeight: 1.5, paper: 'letter', margins: 'normal' });
   expect(r.settingsBad).toEqual({ font: 'sans', size: 9, lineHeight: 1.5, paper: 'a4', margins: 'normal' });
   expect(r.app).toMatchObject({ zoom: 1, sidebar: true, lastDoc: null, voice: '' });
   expect(r.style).toMatchObject({ hl: '#FDE047', white: '#ffffff', boxWidth: 12 });

@@ -1180,6 +1180,54 @@ body.focus .focus-exit:hover, body.focus .focus-exit:focus-visible { opacity: 1;
   .ctx-btn.text { width: auto; }
 }
 
+/* ============================================================ pages */
+
+/* the header and footer (js/pages.js): faint on the editor's page, a click
+   opens Page setup; on printed pages, as they print */
+.page { position: relative; }
+.page-edge {
+  position: absolute;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 1em;
+  align-items: center;
+  font-family: var(--doc-font);
+  font-size: calc(var(--doc-size) * 0.85);
+  line-height: 1.2;
+  color: var(--paper-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  z-index: 1;
+}
+.page-edge .edge-left { text-align: left; }
+.page-edge .edge-center { text-align: center; }
+.page-edge .edge-right { text-align: right; }
+.page > .page-edge { opacity: 0.45; cursor: pointer; }
+.page > .page-edge:hover { opacity: 0.8; }
+body.view-full .page > .page-edge { display: none; }
+
+/* Page setup: a header's or footer's text, and where it stands */
+.edge-row { display: grid; grid-template-columns: 1fr 8.5em; gap: 8px; }
+
+/* the pages a text document prints as: laid out (and measured) off screen,
+   shown only when printing */
+.print-sheets { position: absolute; left: -100000px; top: 0; visibility: hidden; }
+.np-sheet {
+  position: relative;
+  box-sizing: border-box;
+  width: var(--paper-w);
+  height: var(--paper-h);
+  padding: var(--paper-pad);
+  overflow: hidden;
+  background: #fff;
+}
+.np-sheet .page-edge { color: #333; }
+.editor.np-sheet-body { height: 100%; min-height: 0; padding: 0; display: flow-root; overflow: hidden; color: #000; caret-color: transparent; }
+.np-sheet-body > :first-child { margin-top: 0; }
+.np-sheet-body li.np-cont { list-style-type: none; }
+.np-sheet-body ul.checklist > li.np-cont::before { display: none; }
+.np-sheet-body img { max-height: calc(var(--paper-h) * 0.8); }
+
 /* ============================================================ print */
 
 @media print {
@@ -1199,6 +1247,11 @@ body.focus .focus-exit:hover, body.focus .focus-exit:focus-visible { opacity: 1;
   .editor ul.checklist > li[data-checked="true"]::before { background-color: #444; border-color: #444; }
   .editor blockquote { color: #333; }
   .editor [style*="background-color"] { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* a text document: only its pages (js/pages.js) */
+  body.printing-sheets > :not(#print-sheets) { display: none !important; }
+  body.printing-sheets .print-sheets { position: static; visibility: visible; }
+  .np-sheet { break-after: page; page-break-after: always; }
+  .np-sheet:last-child { break-after: auto; page-break-after: auto; }
 }
 
 /* ============================================================ PDF editor */

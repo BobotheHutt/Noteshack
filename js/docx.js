@@ -2,7 +2,8 @@
    NpDocx.export(editorEl, opts) → Promise<Blob>
    NpDocx.import(arrayBuffer)    → Promise<{ html, settings }>: HTML (sanitize
      before use) and the page settings it was written with (font, size,
-     lineHeight, paper, margins) */
+     lineHeight, paper, margins, and its header, footer and page numbers as
+     one line of text each) */
 (function () {
   'use strict';
   const _ = NpI18n.t; // the app's own language (js/i18n.js)
@@ -527,6 +528,59 @@
     }
   }
 
+  // The page settings' header, footer and page numbers as Word's own parts:
+  // one paragraph each, its left, center and right places at a center tab
+  // halfway across the text and a right tab at its end, the number a PAGE
+  // field (with NUMPAGES for "Page 3 of 5"). With firstOff, the first page
+  // gets empty ones (Word's "different first page"). [{ tag, type, id, file, xml }]
+  function edgeParts(o, wr) {
+    const numbers = o.numbers && /^(top|bottom)-(left|center|right)$/.test(o.numbers.at) ? o.numbers : null;
+    const sides = { header: 'top', footer: 'bottom' };
+    const out = [];
+    const sz = Math.max(14, Math.round(o.size * 2) - 2);
+    const rPr = '<w:rPr><w:sz w:val="' + sz + '"/><w:szCs w:val="' + sz + '"/></w:rPr>';
+    const rtlChar = new RegExp('[' + RTL_CHAR + ']');
+    // text with letters written right to left is marked so (as in the body)
+    const run = (t) => (t ? '<w:r>' + (rtlChar.test(t) ? rPr.replace('</w:rPr>', '<w:rtl/></w:rPr>') : rPr) + '<w:t xml:space="preserve">' + x(t) + '</w:t></w:r>' : '');
+    const field = (instr) => '<w:fldSimple w:instr=" ' + instr + ' "><w:r>' + rPr + '<w:t>1</w:t></w:r></w:fldSimple>';
+    // the number in the words of the app's language: "Page {n} of {total}"
+    const number = (style) => {
+      if (style === 'n') return field('PAGE');
+      const words = style === 'n-of' ? _('Page {n} of {total}') : _('Page {n}');
+      return words.split(/(\{n\}|\{total\})/).map((w) => (w === '{n}' ? field('PAGE') : w === '{total}' ? field('NUMPAGES') : run(w))).join('');
+    };
+    const textW = Math.max(1440, wr.contentTw);
+    const center = Math.round(textW / 2);
+    const head = (tag) => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:' + (tag === 'header' ? 'hdr' : 'ftr') + ' xmlns:w="' + NS.w + '" xmlns:r="' + NS.r + '">';
+    const tail = (tag) => '</w:' + (tag === 'header' ? 'hdr' : 'ftr') + '>';
+    for (const tag of ['header', 'footer']) {
+      const own = o[tag] && typeof o[tag].text === 'string' && o[tag].text.trim() ? o[tag] : null;
+      const num = numbers && numbers.at.startsWith(sides[tag] + '-') ? numbers.at.split('-')[1] : null;
+      if (!own && !num) continue;
+      // left, center, right; in a right-to-left document a line starts at the
+      // right, and its tab stops are measured from there (the "right" one is
+      // where lines end: the left)
+      const place = { left: [], center: [], right: [] };
+      if (own) place[place[own.align] ? own.align : 'left'].push(run(own.text.replace(/[\u0000-\u001f]/g, ' ')));
+      if (num) place[num].push((place[num].length ? run('  ') : '') + number(numbers.style));
+      const order = wr.rtl ? ['right', 'center', 'left'] : ['left', 'center', 'right'];
+      const tabRun = '<w:r>' + rPr + '<w:tab/></w:r>';
+      const body = '<w:p><w:pPr><w:tabs><w:tab w:val="center" w:pos="' + center + '"/><w:tab w:val="right" w:pos="' + textW + '"/></w:tabs>' +
+        (wr.rtl ? '<w:bidi/>' : '') + '<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>' +
+        order.map((k) => place[k].join('')).join(tabRun) + '</w:p>';
+      out.push({ tag, type: 'default', file: tag + '1.xml', xml: head(tag) + body + tail(tag) });
+      if (o.firstOff) out.push({ tag, type: 'first', file: tag + '1first.xml', xml: head(tag) + '<w:p/>' + tail(tag) });
+    }
+    // Word's own: with different first page, both first parts, so neither
+    // edge of the first page falls back to the default one
+    if (o.firstOff && out.length === 2) {
+      const other = out[0].tag === 'header' ? 'footer' : 'header';
+      out.push({ tag: other, type: 'first', file: other + '1first.xml', xml: head(other) + '<w:p/>' + tail(other) });
+    }
+    for (const e of out) e.id = wr.rel('http://schemas.openxmlformats.org/officeDocument/2006/relationships/' + e.tag, e.file);
+    return out;
+  }
+
   async function exportDocx(root, opts) {
     const o = Object.assign({ title: 'Document', size: 12, lineHeight: 1.15, page: 'letter', margins: 'normal', fontCss: 'Calibri' }, opts);
     const wr = new Writer(o);
@@ -539,10 +593,14 @@
 
     const [pw, ph] = PAGE[o.page] || PAGE.letter;
     const [mt, mr, mb, ml] = wr.pgMar;
+    const edges = edgeParts(o, wr);
+    // the header and footer halfway into their margins (half an inch at most)
+    const hd = edges.length ? Math.max(144, Math.min(720, Math.round(mt / 2))) : 720;
+    const fd = edges.length ? Math.max(144, Math.min(720, Math.round(mb / 2))) : 720;
     const docXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<w:document xmlns:w="' + NS.w + '" xmlns:r="' + NS.r + '" xmlns:wp="' + NS.wp + '" xmlns:a="' + NS.a + '" xmlns:pic="' + NS.pic + '">' +
       '<w:body>' + body.join('') +
-      '<w:sectPr><w:pgSz w:w="' + pw + '" w:h="' + ph + '"/><w:pgMar w:top="' + mt + '" w:right="' + mr + '" w:bottom="' + mb + '" w:left="' + ml + '" w:header="720" w:footer="720" w:gutter="0"/>' + (wr.rtl ? '<w:bidi/>' : '') + '</w:sectPr>' +
+      '<w:sectPr>' + edges.map((e) => '<w:' + e.tag + 'Reference w:type="' + e.type + '" r:id="' + e.id + '"/>').join('') + '<w:pgSz w:w="' + pw + '" w:h="' + ph + '"/><w:pgMar w:top="' + mt + '" w:right="' + mr + '" w:bottom="' + mb + '" w:left="' + ml + '" w:header="' + hd + '" w:footer="' + fd + '" w:gutter="0"/>' + (o.firstOff && edges.length ? '<w:titlePg/>' : '') + (wr.rtl ? '<w:bidi/>' : '') + '</w:sectPr>' +
       '</w:body></w:document>';
 
     const docRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="' + NS.rel + '">' +
@@ -565,6 +623,7 @@
       '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
       '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
       '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>' +
+      edges.map((e) => '<Override PartName="/word/' + e.file + '" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.' + e.tag + '+xml"/>').join('') +
       '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
       '</Types>';
 
@@ -580,6 +639,7 @@
       { name: 'word/styles.xml', data: wr.stylesXml() },
       { name: 'word/numbering.xml', data: wr.numberingXml() },
       { name: 'word/_rels/document.xml.rels', data: docRels },
+      ...edges.map((e) => ({ name: 'word/' + e.file, data: e.xml })),
       ...wr.media.map((mm) => ({ name: 'word/media/' + mm.file, data: mm.bytes }))
     ];
     return NpZip.write(files, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
@@ -729,6 +789,9 @@
       }
       if (kid(pPr, 'contextualSpacing')) p.contextual = on(kid(pPr, 'contextualSpacing'));
       if (kid(pPr, 'pageBreakBefore')) p.pageBreakBefore = on(kid(pPr, 'pageBreakBefore'));
+      // tab stops: { val, pos } (a later layer adds to them, or clears one)
+      const tabs = kids(kid(pPr, 'tabs'), 'tab');
+      if (tabs.length) p.tabs = tabs.map((t) => ({ val: attr(t, 'val') || 'left', pos: tw(t, 'pos') || 0 }));
       return p;
     }
     // layers over one another: a later layer's first-line indent and hanging
@@ -737,7 +800,12 @@
       const out = { ind: {} };
       for (const l of layers) {
         if (!l) continue;
-        for (const [k, v] of Object.entries(l)) if (k !== 'ind') out[k] = v;
+        for (const [k, v] of Object.entries(l)) if (k !== 'ind' && k !== 'tabs') out[k] = v;
+        if (l.tabs) {
+          const at = new Map((out.tabs || []).map((t) => [t.pos, t]));
+          for (const t of l.tabs) { if (t.val === 'clear') at.delete(t.pos); else at.set(t.pos, t); }
+          out.tabs = [...at.values()].sort((a, b) => a.pos - b.pos);
+        }
         if (l.ind) {
           if ('firstLine' in l.ind || 'hanging' in l.ind) { delete out.ind.firstLine; delete out.ind.hanging; }
           Object.assign(out.ind, l.ind);
@@ -923,6 +991,161 @@
     if (baseR.font && Object.prototype.hasOwnProperty.call(FONT_KEYS, baseR.font.toLowerCase())) settings.font = FONT_KEYS[baseR.font.toLowerCase()];
     // the font every paragraph has unless it says otherwise
     const pageFont = settings.font ? baseR.font.toLowerCase() : null;
+    // (only what the file has: a field left out is none)
+    for (const [k, v] of Object.entries(await edges())) if (v) settings[k] = v;
+
+    // The header and footer, as the page settings keep them: a line of plain
+    // text each, where it stands, and the page number (Word's PAGE field,
+    // with NUMPAGES for "Page 3 of 5"). Read from the parts the last section
+    // names (or the sections before it, as Word carries them on); with a
+    // different first page left empty, they are left off the first page.
+    async function edges() {
+      const out = { header: null, footer: null, numbers: null, firstOff: false };
+      const textW = Math.max(1440, (pgW || 12240) - (tw(pgMar, 'left') == null ? 1440 : tw(pgMar, 'left')) - (tw(pgMar, 'right') == null ? 1440 : tw(pgMar, 'right')));
+      const refOf = (tag, type) => {
+        for (let i = sect.length - 1; i >= 0; i--) {
+          const r = kids(sect[i], tag).find((e) => (attr(e, 'type') || 'default') === type);
+          if (r) return r.getAttributeNS(NS.r, 'id') || r.getAttribute('r:id');
+        }
+        return null;
+      };
+      const read = async (tag, type) => {
+        const r = rels.get(refOf(tag, type));
+        const d = r && !/^[a-z]+:/i.test(r.target) ? await part(r.target) : null;
+        return d && d.documentElement ? edgeOf(d.documentElement, textW) : null;
+      };
+      const head = await read('headerReference', 'default');
+      const foot = await read('footerReference', 'default');
+      for (const [k, e] of [['header', head], ['footer', foot]]) if (e && e.text) out[k] = { text: e.text, align: e.align };
+      // a number in both: the footer's
+      const num = (foot && foot.number) || (head && head.number);
+      if (num) out.numbers = { at: (foot && foot.number ? 'bottom-' : 'top-') + num.slot, style: num.style };
+      if (on(kid(lastSect, 'titlePg'))) {
+        const fh = await read('headerReference', 'first');
+        const ff = await read('footerReference', 'first');
+        if (!(fh && fh.content) && !(ff && ff.content)) out.firstOff = true;
+      }
+      return out;
+    }
+
+    // one header or footer part: { text, align, number: { slot, style },
+    // content (anything on it at all) }
+    function edgeOf(root, textW) {
+      const SKIP = new Set(['pPr', 'rPr', 'del', 'moveFrom', 'delText', 'txbxContent', 'Fallback', 'drawing', 'pict', 'object', 'sectPr']);
+      const lines = []; // each: [{ slot, text } | { slot, field }], and whether it runs right to left
+      let content = false;
+      // the paragraphs, outside tables and text boxes (which are not kept)
+      const paras = Array.from(root.getElementsByTagNameNS(NS.w, 'p')).filter((p) => {
+        for (let e = p.parentNode; e && e !== root; e = e.parentNode) {
+          if (e.localName === 'tbl' || e.localName === 'txbxContent' || e.localName === 'Fallback') { content = true; return false; }
+        }
+        return true;
+      });
+      if (root.getElementsByTagNameNS(NS.w, 'drawing').length || root.getElementsByTagNameNS(NS.w, 'pict').length) content = true;
+      for (const p of paras) {
+        const own = readP(kid(p, 'pPr'));
+        const pp = mergeP(defaults.p, styleP(attr(kid(kid(p, 'pPr'), 'pStyle'), 'val') || defaultPStyle), own);
+        const jc = pp.jc || 'start';
+        const first = jc === 'center' ? 'center' : /^(end|right)$/.test(jc) ? 'end' : 'start';
+        const stops = (pp.tabs || []).filter((t) => !/^(clear|bar)$/.test(t.val));
+        // where the k-th tab goes: its stop (by kind, or by where it stands),
+        // or, with none set, Word's Header and Footer styles' center and right
+        const tabSlot = (k) => {
+          const t = stops[k - 1];
+          if (!t) return k === 1 && !stops.length ? 'center' : 'end';
+          if (t.val === 'center') return 'center';
+          if (/^(end|right)$/.test(t.val)) return 'end';
+          return t.pos < textW / 3 ? 'start' : t.pos < textW * 2 / 3 ? 'center' : 'end';
+        };
+        let line = [];
+        let slot = first;
+        let tabs = 0;
+        const fields = []; // complex fields open here: { instr, result }
+        const inPageResult = () => fields.some((f) => f.result && f.kind);
+        const kindOf = (instr) => {
+          const m = /^\s*([A-Za-z]+)/.exec(instr || '');
+          const w = m ? m[1].toUpperCase() : '';
+          return w === 'PAGE' ? 'page' : w === 'NUMPAGES' || w === 'SECTIONPAGES' ? 'total' : null;
+        };
+        const add = (piece) => { line.push(Object.assign({ slot }, piece)); };
+        const walk = (el) => {
+          for (const c of el.children) {
+            const n = c.localName;
+            if (SKIP.has(n)) continue;
+            if (n === 'r' && readR(kid(c, 'rPr')).vanish) continue;
+            if (n === 't') { if (!fields.some((f) => !f.result) && !inPageResult()) add({ text: c.textContent }); }
+            else if (n === 'tab') { tabs++; slot = tabSlot(tabs); }
+            else if (n === 'ptab') {
+              const al = c.getAttributeNS(NS.w, 'alignment') || c.getAttribute('w:alignment');
+              slot = al === 'center' ? 'center' : al === 'right' ? 'end' : 'start';
+            } else if (n === 'br' || n === 'cr') {
+              if (line.length) lines.push(Object.assign(line, { bidi: !!pp.bidi }));
+              line = []; slot = first; tabs = 0;
+            } else if (n === 'noBreakHyphen') add({ text: '-' });
+            else if (n === 'instrText') { if (fields.length) fields[fields.length - 1].instr += c.textContent; }
+            else if (n === 'fldChar') {
+              const t = c.getAttributeNS(NS.w, 'fldCharType') || c.getAttribute('w:fldCharType');
+              const f = fields[fields.length - 1];
+              if (t === 'begin') fields.push({ instr: '', result: false, kind: null });
+              else if (t === 'separate' && f && !f.result) {
+                f.result = true;
+                f.kind = kindOf(f.instr);
+                if (f.kind && !inPageResultBelow(f)) add({ field: f.kind });
+              } else if (t === 'end' && f) {
+                fields.pop();
+                if (!f.result && kindOf(f.instr) && !inPageResult()) add({ field: kindOf(f.instr) });
+              }
+            } else if (n === 'fldSimple') {
+              const k = kindOf(c.getAttributeNS(NS.w, 'instr') || c.getAttribute('w:instr'));
+              if (k) { if (!inPageResult()) add({ field: k }); } else walk(c);
+            } else walk(c);
+          }
+        };
+        // a field inside a page number's own result: not counted again
+        const inPageResultBelow = (f) => fields.some((g) => g !== f && g.result && g.kind);
+        walk(p);
+        if (line.length) lines.push(Object.assign(line, { bidi: !!pp.bidi }));
+      }
+
+      // each line's slots, in their order; the page number and its wording
+      let number = null;
+      const parts = []; // [{ slot, text }] per line
+      // where a slot stands on the page: a line's start is its right in a
+      // paragraph written right to left
+      const physical = (s, bidi) => (s === 'center' ? 'center' : (s === 'start') !== bidi ? 'left' : 'right');
+      for (const line of lines) {
+        const slots = new Map();
+        for (const piece of line) {
+          if (!slots.has(piece.slot)) slots.set(piece.slot, []);
+          slots.get(piece.slot).push(piece);
+        }
+        const texts = [];
+        for (const [slot, pieces] of slots) {
+          const pageAt = pieces.findIndex((q) => q.field === 'page');
+          let text;
+          if (pageAt >= 0 && !number) {
+            const totalAt = pieces.findIndex((q, i) => i > pageAt && q.field === 'total');
+            const before = pieces.slice(0, pageAt).map((q) => q.text || '').join('');
+            const after = pieces.slice(totalAt >= 0 ? totalAt + 1 : pageAt + 1).map((q) => q.text || '').join('');
+            // "Page 3", "Seite 3 von 5": one word and a space before the number
+            const word = /(^|\s)[\p{L}\p{M}]+\.? $/u.exec(before);
+            const style = totalAt >= 0 ? 'n-of' : word ? 'page-n' : 'n';
+            number = { slot: physical(slot, line.bidi), style };
+            text = ((word ? before.slice(0, word.index + word[1].length) : before) + '  ' + after);
+            // what is left around the number in its place, if only marks ("- 3 -"), goes with it
+            if (!/[\p{L}\p{N}]/u.test(text)) text = '';
+          } else text = pieces.map((q) => q.text || '').join('');
+          // one line: breaks and tabs as spaces, two spaces at most (as places are joined)
+          text = text.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, (m) => (m.length > 1 ? '  ' : ' ')).trim();
+          if (text) texts.push({ slot: physical(slot, line.bidi), text });
+        }
+        if (texts.length) parts.push(texts);
+      }
+      const firstSlot = parts.length ? parts[0][0].slot : null;
+      let text = parts.map((texts) => texts.map((t) => t.text).join('  ')).join(' · ');
+      if (text.length > 300) text = text.slice(0, 299).trimEnd() + '…';
+      return { text, align: firstSlot || 'left', number, content: content || !!text || !!number };
+    }
 
     // Word's line spacing as CSS: a multiple of single spacing (a font's own
     // line, about 1.15 of its size), or an exact height in points
