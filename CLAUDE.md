@@ -45,6 +45,9 @@ is ready.
    `index.html` (same number; `tests/release.spec.mjs` checks), and
    `APP_VERSION` in `js/app.js` (it ends with the same number: a tab left
    open compares it with `sw.js` every hour to offer Reload). `VENDOR` in `sw.js` too if `vendor/` changed.
+   A new file the app loads goes into `sw.js`'s list (the release test
+   fails otherwise); the offline cache keeps each as `file?v=N` and answers
+   only exact matches.
 3. Commit and push straight to `main`. When the change could behave
    differently in Firefox or Safari (editing, undo, selection, layout), push
    it to the work branch first and run Tests there (step 5, with the branch
@@ -221,8 +224,8 @@ out in the browser, nothing sent:
 ## Open work
 
 0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69), #4 (v70),
-   #2 (v71), #6 (v72), #1 (v73) and #7 (v74) are done. Next, one at a time
-   with the owner agreeing each plan: 8–13, then the improvements. Tick them off there as they land.
+   #2 (v71), #6 (v72), #1 (v73), #7 (v74) and #8 (v75) are done. Next, one
+   at a time with the owner agreeing each plan: 9–13, then the improvements. Tick them off there as they land.
 1. Later, only if asked: translation with your own key (DeepL, Google…); a
    Buy Me a Coffee link.
 2. Reading a scan in WebKit once found no text (not seen again). A test

@@ -67,6 +67,34 @@ test('works offline once loaded', async ({ app: p, context, browserName }) => {
   await context.setOffline(false);
 });
 
+// A cache on the way (Cloudflare's) can still hold the previous release
+// under the plain file names for a few minutes after one: offline, the page
+// must run the release it was loaded with, and a library be the one asked for.
+test('offline, the page runs its own release, never an older copy on the way', async ({ page: p, context, browserName }) => {
+  test.skip(browserName === 'webkit', 'the test tool cannot emulate offline with a service worker in WebKit');
+  await context.addInitScript(() => { try { localStorage.setItem('np.welcome', 'hidden'); localStorage.setItem('np.safari-note', 'shown'); } catch (e) { /* ignore */ } });
+  const old = (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: 'window.__old = true;' });
+  await context.route(/\/js\/app\.js$/, old);
+  await context.route(/\/vendor\/franc\/franc\.min\.js$/, old);
+  await p.goto('/');
+  await p.waitForSelector('body.ready');
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  await p.reload();
+  await p.waitForSelector('body.ready');
+  await p.waitForFunction(() => !!navigator.serviceWorker.controller);
+  const franc = () => p.evaluate(() => fetch('vendor/franc/franc.min.js').then((r) => r.text()));
+  expect(await franc()).not.toContain('__old');
+  await context.setOffline(true);
+  await p.reload();
+  await p.waitForSelector('body.ready', { timeout: 15000 });
+  expect(await p.evaluate(() => !!window.__old)).toBe(false);
+  expect(await franc()).not.toContain('__old');
+  // a page address with something after its "?" is the page too
+  await p.goto('/?from=a-link');
+  await p.waitForSelector('body.ready', { timeout: 15000 });
+  await context.setOffline(false);
+});
+
 test('the security policy blocks injected scripts and outside sites', async ({ page: p }) => {
   const blocked = [];
   await p.exposeFunction('__seen', (v) => blocked.push(v));
