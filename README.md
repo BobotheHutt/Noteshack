@@ -225,9 +225,13 @@ to left.
 
 ```
 index.html             page structure, menus and toolbar
-js/boot.js             sets the theme before the page first draws
+js/boot.js             sets the theme before the page first draws; browser storage and base64 for every file
 styles.css             all styling: light and dark themes, phone layout, print
 js/app.js              the editor and the rest of the app
+js/tables.js           tables in a document
+js/picture.js          pictures in a document: selecting, resizing, adding
+js/find.js             find and replace
+js/notes.js            welcome, notes at the bottom, Report a problem, Storage, About
 js/store.js            document storage (IndexedDB)
 js/records.js          checks every stored record and setting (one place)
 js/protect.js          protected PDFs: passwords and their authors' limits

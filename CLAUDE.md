@@ -124,6 +124,18 @@ number and text position in both; LibreOffice and poppler are on this
 machine. Known: LibreOffice ignores a level's "never restart" (Word follows
 it, and so does Noteshack).
 
+## The app's files
+
+`js/app.js` holds the documents, the editor, menus, dialogs, files and
+boot; the header lists its sections in order. Parts with few ties are files
+of their own, each a classic script loaded before `app.js` and set up by
+`init(app)` with the functions it uses (and getters for what changes):
+`tables.js`, `picture.js` (a picture in a document; `images.js` is image
+formats), `find.js`, `notes.js` (welcome, notes at the bottom, Report a
+problem, Storage, About), and `pdf.js` the same way. Translation and files
+stay in `app.js`: they use 30–40 of its names. A new file goes into
+`index.html`, `sw.js`'s list and its release number like the rest.
+
 ## Translation (`js/translate.js`, `worker/index.js`)
 
 - **Noteshack's own** (Bergamot 0.4.9, vendored, with Mozilla's models): 48
@@ -286,8 +298,8 @@ out in the browser, nothing sent:
    #11 (v77), #12 (v78), #13 (v79) are done, and the first improvement,
    accessibility (v80), home-screen icons (v81), the clickjacking header (a
    Cloudflare rule, December 2026), workflows, the PDF tools offline (v82;
-   loading the big files later was measured and left out). Next, with the
-   owner agreeing the plan: tidying `app.js`. Found along the way, not yet planned: editing a table
+   loading the big files later was measured and left out), tidying `app.js`
+   (v83). The audit is finished. Found along the way, not yet planned: editing a table
    with cells spanning rows (insert/delete row or column work by cell, not
    by grid), and an opened right-to-left Word file's indents shown on the
    physical left. Tick them off there as they land.

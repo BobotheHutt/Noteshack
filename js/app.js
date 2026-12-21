@@ -1,8 +1,12 @@
 /* Noteshack — the app.
-   Sections: helpers · constants · settings · documents · languages &
-   translation · editor core · commands · toolbar · menus · actions ·
-   popovers · dialogs · find & replace · images · tables · files · sidebar ·
-   status · speech · views · boot */
+   Sections: helpers · constants · settings · parts in their own files ·
+   documents · languages & translation · editor core · commands · toolbar ·
+   menus · actions · popovers · dialogs · files · sidebar · status · speech ·
+   views · boot
+   In their own files, each given what it uses by init: tables (tables.js),
+   pictures (picture.js), find & replace (find.js), and what the app says
+   about itself (notes.js: welcome, notes at the bottom, Report a problem,
+   Storage, About). The PDF tools are pdf.js. */
 (() => {
   'use strict';
 
@@ -24,7 +28,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.21-82';
+  const APP_VERSION = '2026.12.21-83';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -77,6 +81,8 @@
   }
   const fmtDate = (t) => new Date(t).toLocaleString(LOC, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
   const fmtNum = (n) => n.toLocaleString(LOC);
+  // highlighting ranges without changing the document (find, reading aloud)
+  const hasHighlights = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined';
 
   /* =========================================================== constants */
 
@@ -130,6 +136,19 @@
   function saveSettings() {
     NpPrefs.setJson(SETTINGS_KEY, settings); // private mode: settings last for this visit
   }
+
+  /* =========================================================== parts in their own files */
+
+  // Each is given the app's parts it uses (functions, and getters for what
+  // changes); set up before anything below runs.
+  NpTables.init({ editor, exec, caretTo, closestInEditor, selectNode, replaceUndoable, updateCtxBar, uid, clamp, $$ });
+  NpPicture.init({ $, editor, workspace, exec, selectNode, replaceUndoable, updateCtxBar, restoreSelection, currentRange, promptDialog, toast, escapeHtml, uid, clamp });
+  NpFind.init({ $, editor, afterEdit, saveNow, selectionInEditor, textIndex, scrollRangeIntoView, hasHighlights, toast, debounce, fmtNum, mod, savedRange: () => savedRange });
+  NpNotes.init({ el, dialog, toast, backupAll, leaveCurrent, APP_VERSION, docs: () => docs });
+  const { insertTable, tableOp, moveCell } = NpTables;
+  const { selectImage, hideImageFrame, positionImageFrame, setImage, insertImageFile, editAlt, imageUrlDialog, selected: selectedImage } = NpPicture;
+  const { openFind, closeFind, findStep, replaceOne, replaceAll, scheduleFind, isOpen: findOpen } = NpFind;
+  const { welcomeDialog, safariNote, backupReminder, noteStack, showUpdate, checkForUpdate, reportDialog, storageDialog, aboutDialog } = NpNotes;
 
   /* =========================================================== documents */
 
@@ -206,7 +225,7 @@
     }
     doc.updated = Date.now();
     dirty = false;
-    if (!getNum(BACKUP_SINCE)) setNum(BACKUP_SINCE, doc.updated);
+    NpNotes.changedSinceBackup(doc.updated);
     detectLang(doc);
     saving = (async () => {
       try {
@@ -1062,9 +1081,17 @@
     markDirty();
     scheduleMetrics();
     updateToolbarState();
-    if (findState.open) scheduleFind();
+    if (findOpen()) scheduleFind();
     scheduleSpell();
     if (settings.marks) scheduleMarks();
+  }
+
+  // a range brought into view, a third of the way down (find, reading aloud)
+  function scrollRangeIntoView(r) {
+    const rect = r.getBoundingClientRect();
+    const ws = workspace.getBoundingClientRect();
+    if (!rect.height && !rect.width) return;
+    if (rect.top < ws.top + 60 || rect.bottom > ws.bottom - 40) workspace.scrollTop += rect.top - ws.top - ws.height / 3;
   }
 
   /* ----- spelling, in the document's language ----- */
@@ -1322,7 +1349,7 @@
 
   editor.addEventListener('beforeinput', (e) => {
     // Typing over a selected image replaces it, as in any word processor.
-    if (selectedImage && e.inputType.startsWith('insert')) hideImageFrame();
+    if (selectedImage() && e.inputType.startsWith('insert')) hideImageFrame();
   });
 
   function markdownShortcut() {
@@ -1454,9 +1481,9 @@
       if (closestInEditor('li')) { e.preventDefault(); exec(e.shiftKey ? 'outdent' : 'indent'); return; }
       if (!e.shiftKey) { e.preventDefault(); exec('insertText', '\t'); return; }
     }
-    if ((e.key === 'Backspace' || e.key === 'Delete') && selectedImage) {
+    if ((e.key === 'Backspace' || e.key === 'Delete') && selectedImage()) {
       e.preventDefault();
-      const img = selectedImage;
+      const img = selectedImage();
       hideImageFrame();
       selectNode(img);
       exec('delete');
@@ -1816,8 +1843,8 @@
   function updateCtxBar() {
     const bar = $('#ctxbar');
     let content = null;
-    if (selectedImage && editor.contains(selectedImage)) {
-      const img = selectedImage;
+    if (selectedImage() && editor.contains(selectedImage())) {
+      const img = selectedImage();
       const w = img.style.width;
       const size = (label, val) => el('button', { class: 'ctx-btn text' + (w === val ? ' on' : ''), type: 'button', onclick: () => setImage(img, (c) => { if (val) c.style.width = val; else c.style.removeProperty('width'); if (!c.getAttribute('style')) c.removeAttribute('style'); }) }, label);
       const align = (icon, label, cls) => ctxButton(icon, label, () => setImage(img, (c) => { c.classList.remove('img-left', 'img-center', 'img-right'); if (cls) c.classList.add(cls); if (!c.className) c.removeAttribute('class'); }), { class: 'ctx-btn' + ((cls ? img.classList.contains(cls) : !/img-/.test(img.className)) ? ' on' : '') });
@@ -2051,8 +2078,8 @@
       if (document.querySelector('dialog[open]')) return;
       if (popover.open) { closePopover(); restoreSelection(); return; }
       if (openMenu) { closeMenus(); return; }
-      if (findState.open) { closeFind(true); return; }
-      if (selectedImage) { hideImageFrame(); return; }
+      if (findOpen()) { closeFind(true); return; }
+      if (selectedImage()) { hideImageFrame(); return; }
       if (document.body.classList.contains('focus')) { toggleFocus(); return; }
     }
     if (e.key === 'F11' && document.body.classList.contains('focus')) return;
@@ -2393,715 +2420,6 @@
     const html = groups.map(([g, rows]) => '<h3>' + escapeHtml(g) + '</h3><table class="keys">' +
       rows.map(([a, b]) => '<tr><td>' + escapeHtml(a) + '</td><td>' + (g === groups[4][0] ? b.split(' / ').map((x) => '<code>' + escapeHtml(x) + '</code>').join(' ') : k(b)) + '</td></tr>').join('') + '</table>').join('');
     dialog({ title: _('Keyboard shortcuts'), body: el('div', { class: 'keys-wrap', html }), wide: true });
-  }
-
-  // What Noteshack does, shown when the site opens until someone ticks
-  // "Don't show this again".
-  const WELCOME_KEY = 'np.welcome';
-  async function welcomeDialog() {
-    if (NpPrefs.get(WELCOME_KEY) === 'hidden') return;
-    const feature = (title, text) => el('li', {}, el('strong', {}, title), el('span', {}, text));
-    const check = el('input', { type: 'checkbox', id: 'welcome-hide' });
-    const body = el('div', { class: 'welcome' },
-      el('p', { class: 'dlg-text' }, _('A word processor and PDF editor that runs right in your browser. Free, no account, nothing to install.')),
-      el('ul', { class: 'welcome-list' },
-        feature(_('Write anything'), _('Letters, notes, reports. It opens and saves Word files too.')),
-        feature(_('Fix any PDF'), _('Click on the text and change it, and it stays in the original font. Fill in forms, sign, and add text, drawings or pages.')),
-        feature(_('Edit scans'), _('Open a scanned page or a photo of one, and its words become text you can change, in letters that match the page.')),
-        feature(_('Translate'), _('Turn a document or PDF into another language, layout and all.')),
-        feature(_('Keep it to yourself'), _('Your documents stay on your computer, and it works offline.'))),
-      el('label', { class: 'welcome-hide' }, check, el('span', {}, _('Don’t show this again'))));
-    await dialog({ title: _('Welcome to Noteshack'), body, actions: [{ label: _('Get started'), value: 'ok', primary: true }] });
-    if (check.checked) NpPrefs.set(WELCOME_KEY, 'hidden');
-  }
-
-  // Safari may delete what a site keeps in the browser after 7 days without
-  // a visit, unless the site is installed as an app. Said once, with the
-  // ways to keep documents safe; whether that matters is theirs to judge.
-  const SAFARI_KEY = 'np.safari-note';
-  async function safariNote() {
-    const safari = /Apple/.test(navigator.vendor || '') && !/CriOS|FxiOS|EdgiOS/.test(navigator.userAgent);
-    const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-    // said once: not where the browser cannot keep that it was
-    if (!safari || installed || NpPrefs.get(SAFARI_KEY) || !NpPrefs.set(SAFARI_KEY, 'shown')) return;
-    await dialog({
-      title: _('Keeping your documents in Safari'),
-      body: el('div', { class: 'stack' },
-        el('p', { class: 'dlg-text' }, _('Noteshack keeps your documents in this browser. Safari may clear what a website keeps if you don\u2019t visit it for 7 days. Ways to keep them safe:')),
-        el('ul', { class: 'welcome-list' },
-          el('li', {}, el('strong', {}, _('Add Noteshack to your Dock or Home Screen')), el('span', {}, _('Installed, it is kept like any app. On a Mac: File \u2192 Add to Dock. On an iPhone or iPad: Share \u2192 Add to Home Screen.'))),
-          el('li', {}, el('strong', {}, _('Save your documents as files')), el('span', {}, _('File \u2192 Save puts a copy in your Downloads.'))),
-          el('li', {}, el('strong', {}, _('Back up now and then')), el('span', {}, _('File \u2192 Back up all documents saves everything in one file you can restore anywhere.'))))),
-      actions: [{ label: _('Got it'), value: 'ok', primary: true }]
-    });
-  }
-
-  // Documents live only in this browser. Once work not yet backed up is
-  // three days old, a note offers a backup; after Later it waits a week, then
-  // two, then four; "Don't remind me" (or the switch in Storage) stops it.
-  // (Only the times are kept, in this browser.)
-  const BACKUP_SINCE = 'np.backup.since'; // when the first change since the last backup was saved
-  const BACKUP_LATER = 'np.backup.later'; // when Later was last pressed
-  const BACKUP_LATERS = 'np.backup.laters'; // how many times, since the last backup
-  const BACKUP_OFF = 'np.backup.off';
-  const DAY_MS = 86400000;
-  const getNum = (k) => Number(NpPrefs.get(k)) || 0;
-  const setNum = (k, v) => (v ? NpPrefs.set(k, v) : NpPrefs.remove(k));
-  function noteStack() {
-    let box = document.querySelector('.notes');
-    if (!box) { box = el('div', { class: 'notes' }); document.body.append(box); }
-    return box;
-  }
-  function backupReminder() {
-    const since = getNum(BACKUP_SINCE), now = Date.now();
-    const wait = 7 * DAY_MS * Math.min(4, 2 ** Math.max(0, getNum(BACKUP_LATERS) - 1));
-    if (getNum(BACKUP_OFF) || !since || now - since < 3 * DAY_MS || now - getNum(BACKUP_LATER) < wait || document.querySelector('.backup-note')) return;
-    const later = () => { setNum(BACKUP_LATER, Date.now()); setNum(BACKUP_LATERS, getNum(BACKUP_LATERS) + 1); note.remove(); };
-    const never = () => { setNum(BACKUP_OFF, 1); note.remove(); toast(_('No more reminders. You can turn them back on in Tools → Storage.'), 5000); };
-    const note = el('div', { class: 'update-note backup-note', role: 'status' },
-      el('span', {}, _('Your documents are kept only in this browser. Back them up to a file?')),
-      el('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: () => backupAll() }, _('Back up')),
-      el('button', { class: 'link-btn note-later', type: 'button', onclick: later }, _('Later')),
-      el('button', { class: 'link-btn note-later', type: 'button', onclick: never }, _('Don’t remind me')));
-    noteStack().append(note);
-  }
-
-  // Tools → Report a problem: sent through Noteshack's service
-  // (worker/index.js), which files it on Noteshack's GitHub, where it is
-  // public. Only what is written here, the version, the browser and the
-  // app's language go; nothing from any document.
-  function browserName() {
-    const ua = navigator.userAgent;
-    // most particular first: Edge and Opera also say Chrome, Chrome also says Safari
-    const b = ['Edg', 'OPR', 'FxiOS', 'Firefox', 'CriOS', 'Chrome', 'Version'].map((n) => ua.match(new RegExp('(' + n + ')/(\\d+)'))).find(Boolean) || [];
-    const name = { Edg: 'Edge', OPR: 'Opera', FxiOS: 'Firefox', CriOS: 'Chrome', Version: 'Safari' }[b[1]] || b[1] || 'Unknown';
-    const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Mac OS X/.test(ua) ? 'macOS' : /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : '';
-    return (name + ' ' + (b[2] || '')).trim() + (os ? ' on ' + os : '');
-  }
-
-  async function reportDialog(draft = {}) {
-    const what = el('textarea', { class: 'input', rows: 5, maxlength: 4000, 'aria-label': _('What went wrong?') });
-    const steps = el('textarea', { class: 'input', rows: 3, maxlength: 4000, 'aria-label': _('What were you doing when it happened? (optional)') });
-    what.value = draft.what || '';
-    steps.value = draft.steps || '';
-    // a field people never see: only a bot fills it in
-    const trap = el('input', { type: 'text', name: 'website', tabindex: -1, autocomplete: 'off', 'aria-hidden': 'true', class: 'trap' });
-    const sent = { version: APP_VERSION, browser: browserName(), lang: NpI18n.lang };
-    const v = await dialog({
-      title: _('Report a problem'),
-      body: el('div', { class: 'stack' },
-        draft.error ? el('p', { class: 'dlg-text', role: 'alert' }, draft.error) : null,
-        el('p', { class: 'dlg-text' }, _('Something not working, or a translation that reads wrong? Tell us here. Reports are posted publicly on Noteshack’s GitHub page, so leave out anything personal and anything from your documents.')),
-        el('label', { class: 'field' }, el('span', {}, _('What went wrong?')), what),
-        el('label', { class: 'field' }, el('span', {}, _('What were you doing when it happened? (optional)')), steps),
-        el('p', { class: 'dlg-text muted' }, _('Also sent: Noteshack {version}, {browser}, app language {lang}.', sent)),
-        trap),
-      actions: [{ label: _('Cancel'), value: '' }, { label: _('Send'), value: 'send', primary: true }],
-      initial: 'textarea'
-    });
-    if (v !== 'send') return;
-    const again = (error) => reportDialog({ what: what.value, steps: steps.value, error });
-    if (what.value.trim().length < 10) return again(_('Say a little more about what went wrong.'));
-    toast(_('Sending…'), 20000);
-    let res = null, body = null;
-    try {
-      res = await fetch('https://api.noteshack.org/report', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'omit', referrerPolicy: 'no-referrer',
-        body: JSON.stringify(Object.assign({ what: what.value, steps: steps.value, website: trap.value }, sent))
-      });
-      body = await res.json();
-    } catch (e) { /* below */ }
-    toast('', 1);
-    if (!res || !res.ok || !body) {
-      return again(res && res.status === 429 ? _('Too many reports at once. Wait a minute and send it again.')
-        : res ? _('The report could not be sent ({status}). Try again in a moment.', { status: res.status })
-          : _('The report could not be sent. Check your connection and try again.'));
-    }
-    await dialog({
-      title: _('Thank you'),
-      body: el('div', { class: 'stack' },
-        el('p', { class: 'dlg-text' }, _('Your report was sent.')),
-        body.url ? el('p', { class: 'dlg-text' }, el('a', { href: body.url, target: '_blank', rel: 'noopener noreferrer' }, _('See it on GitHub'))) : null)
-    });
-  }
-
-  // the downloaded files kept in the browser (Cache Storage): translation
-  // models, the Noto fonts for other scripts, and fonts PDFs name; each is
-  // downloaded again when it is next needed
-  const DOWNLOADS = ['np-translate-v1', 'np-fonts-noto-v1', 'np-fonts-v1'];
-  async function downloadsSize() {
-    let n = 0;
-    if (typeof caches === 'undefined') return n;
-    for (const name of DOWNLOADS) {
-      if (!(await caches.has(name))) continue;
-      const cache = await caches.open(name);
-      for (const req of await cache.keys()) {
-        const res = await cache.match(req);
-        if (res) n += (await res.blob()).size;
-      }
-    }
-    return n;
-  }
-  const mbOf = (bytes) => (bytes / 1048576).toLocaleString(LOC, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
-
-  async function storageDialog() {
-    const usedLine = el('li', {});
-    const showUsage = async () => {
-      let usage = '';
-      try {
-        if (navigator.storage && navigator.storage.estimate) usage = _('{size} MB used', { size: mbOf((await navigator.storage.estimate()).usage) });
-      } catch (e) { /* not available */ }
-      usedLine.textContent = _n(docs.length, '{n} document', '{n} documents') + (usage ? ' · ' + usage : '');
-    };
-    await showUsage();
-    let persisted = false;
-    try { persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false; } catch (e) { /* not available */ }
-    let downloaded = 0;
-    try { downloaded = await downloadsSize(); } catch (e) { /* not available */ }
-    const downloadsLine = el('li', { class: 'downloads' });
-    const showDownloads = () => {
-      downloadsLine.replaceChildren(downloaded ? _('Downloaded translation models and fonts: {size} MB', { size: mbOf(downloaded) }) : _('No translation models or fonts are downloaded.'));
-      if (downloaded) {
-        downloadsLine.append(' ', el('button', { class: 'btn btn-sm', type: 'button', onclick: async () => {
-          for (const name of DOWNLOADS) { try { await caches.delete(name); } catch (e) { /* already gone */ } }
-          downloaded = 0;
-          showDownloads();
-          await showUsage();
-          toast(_('Removed. They download again when needed.'));
-        } }, _('Remove')));
-      }
-    };
-    showDownloads();
-    // the PDF tools for offline use: kept, or not (and why not get them now)
-    const kitLine = el('li', { class: 'pdf-kit' });
-    const showKit = async () => {
-      const k = await NpPdf.offline.state();
-      const size = mbOf(k.bytes);
-      if (k.kept) {
-        kitLine.replaceChildren(_('PDF tools kept for offline use: {size} MB', { size }), ' ', el('button', { class: 'btn btn-sm', type: 'button', onclick: async () => {
-          await NpPdf.offline.drop();
-          await showKit();
-          await showUsage();
-          toast(_('Removed. The PDF tools download again when needed.'));
-        } }, _('Remove')));
-      } else {
-        const get = el('button', { class: 'btn btn-sm', type: 'button', onclick: async () => {
-          get.disabled = true;
-          get.textContent = _('Getting them…');
-          const ok = await NpPdf.offline.keep();
-          await showKit();
-          await showUsage();
-          toast(ok ? _('The PDF tools now work offline.') : _('Could not get the PDF tools. Check your connection and try again.'));
-        } }, _('Keep them'));
-        kitLine.replaceChildren(_('PDF tools not kept for offline use ({size} MB).', { size }), ' ', get);
-      }
-    };
-    await showKit();
-    const body = el('div', { class: 'stack about' },
-      el('ul', { class: 'facts' },
-        usedLine,
-        el('li', {}, NpStore.persistent ? (persisted ? _('Storage is marked persistent: the browser will not clear it to free space.') : _('Storage is “best effort”: a browser short on disk space may clear it. Back up anything important.')) : _('This browser is not allowing storage (private window?). Work is kept only until you close the tab.')),
-        downloadsLine, kitLine),
-      el('p', { class: 'muted' }, _('Your documents are kept. Translation models and fonts download again the first time they are needed.')),
-      el('label', { class: 'toggle-row' }, el('span', {}, _('Remind me to back up')),
-        el('input', { type: 'checkbox', class: 'switch', id: 'remind-backup', checked: !getNum(BACKUP_OFF), onchange: (e) => setNum(BACKUP_OFF, e.target.checked ? 0 : 1) })),
-      el('label', { class: 'toggle-row' }, el('span', {}, _('Warn me before slow jobs')),
-        el('input', { type: 'checkbox', class: 'switch', id: 'warn-slow', checked: NpDevice.warnSlow, onchange: (e) => { NpDevice.warnSlow = e.target.checked; } })),
-      el('p', { class: 'muted' }, _('Tip: File → Back up all documents saves everything to one file you can restore on another computer.')));
-    dialog({ title: _('Storage'), body });
-  }
-
-  // Updates. Opening the page always gets the newest release (sw.js fetches
-  // the app's files fresh when online), so nothing is checked then; a tab
-  // left open asks every hour, or when "Check for updates" is pressed. The
-  // release is the number in sw.js's CACHE, which APP_VERSION ends with.
-  const RELEASE = Number(APP_VERSION.split('-').pop());
-  async function newestRelease() {
-    const res = await fetch('sw.js', { cache: 'no-store' });
-    const m = res.ok && (await res.text()).match(/const CACHE = 'noteshack-v(\d+)'/);
-    if (!m) throw new Error('no release');
-    return Number(m[1]);
-  }
-  async function reloadForUpdate() {
-    if (!(await leaveCurrent())) return;
-    location.reload();
-  }
-  let updateShown = false;
-  async function checkForUpdate() {
-    if (updateShown || !navigator.onLine) return;
-    let newest;
-    try { newest = await newestRelease(); } catch (e) { return; }
-    if (newest <= RELEASE) return;
-    showUpdate();
-  }
-  function showUpdate() {
-    if (updateShown) return;
-    updateShown = true;
-    const note = el('div', { class: 'update-note', role: 'status' },
-      el('span', {}, _('A new version of Noteshack is ready.')),
-      el('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: reloadForUpdate }, _('Reload')),
-      el('button', { class: 'icon-btn sm', type: 'button', 'data-icon': 'close', 'aria-label': _('Close'), onclick: () => note.remove() }));
-    noteStack().append(note);
-    NpIcons.inject(note);
-  }
-
-  // About's "Check for updates": says what it found, in its place
-  function updateButton() {
-    const out = el('span', { class: 'update-result' });
-    const btn = el('button', { class: 'btn btn-sm', type: 'button', onclick: async () => {
-      btn.disabled = true;
-      out.replaceChildren(_('Checking…'));
-      let newest;
-      try { newest = await newestRelease(); } catch (e) { newest = null; }
-      btn.disabled = false;
-      if (newest == null) out.replaceChildren(_('Could not check. Are you online?'));
-      else if (newest <= RELEASE) out.replaceChildren(_('You have the newest version.'));
-      else out.replaceChildren(_('A new version of Noteshack is ready.'), ' ', el('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: reloadForUpdate }, _('Reload')));
-    } }, _('Check for updates'));
-    return el('span', {}, btn, ' ', out);
-  }
-
-  async function aboutDialog() {
-    const body = el('div', { class: 'stack about' },
-      el('p', {}, _('Noteshack is a word processor and PDF editor that runs entirely in your browser. Your documents are stored on this device, in this browser, and are never uploaded.')),
-      el('ul', { class: 'facts' },
-        el('li', {}, _('Works offline once loaded, and can be installed as an app from your browser’s menu.')),
-        el('li', { class: 'update-line' }, _('Version {version}', { version: APP_VERSION }), ' ', updateButton())),
-      el('details', { class: 'about-more' }, el('summary', {}, _('Privacy')),
-        el('p', {}, _('There is no account, no ads and no cookies. Your documents and PDFs never leave this device, unless you choose to translate one online.')),
-        el('p', {}, _('Three things are fetched from the internet. When a PDF names an uncommon font (the common ones come from Noteshack itself), the font file is downloaded from the free Fontsource library through jsDelivr (cdn.jsdelivr.net), which, like any website, sees your IP address but nothing from your document. Pictures in your documents that link to a web address are loaded from that address. And from Noteshack’s own file storage (files.noteshack.org), kept in this browser once downloaded: the model for two languages the first time you translate between them, and the font for a script (Arabic, Chinese, Hindi and others) the first time a PDF needs it. Your text is translated, and written into PDFs, on this device. The online translator, only when you choose it in Translate, sends the text to Noteshack’s translation service on Cloudflare (api.noteshack.org), which translates it with Workers AI and sends it back, keeping nothing but how much each visitor has used that day (under a code made from your connection’s address, deleted at midnight UTC). A problem report, when you send one (Tools → Report a problem), goes the same way to Noteshack’s GitHub page, where it is public: only what you write, the app’s version, your browser and the app’s language.'))),
-      el('details', { class: 'about-more' }, el('summary', {}, _('Disclaimer')),
-        el('p', {}, _('Noteshack is provided as is, without warranty of any kind. Text recognition, translation and font matching can be wrong: check a document before you send, submit or sign it. Keep backups of anything important.')),
-        el('p', {}, _('You are responsible for the documents you change. Do not alter a document in a way that misleads anyone, such as a form or record someone else filled in or signed.'))),
-      el('details', { class: 'about-more' }, el('summary', {}, _('Credits and licenses')),
-        el('ul', { class: 'facts' },
-          el('li', {}, _('PDF.js (Mozilla), Apache License 2.0: shows PDF pages')),
-          el('li', {}, _('pdf-lib and @pdf-lib/fontkit, MIT License: write PDFs')),
-          el('li', {}, _('Tesseract.js, Tesseract OCR and its language data, Apache License 2.0: read text on scans')),
-          el('li', {}, _('opentype.js, MIT License: builds fonts from a scan’s letters')),
-          el('li', {}, _('UTIF.js and pako, MIT License: read TIFF images')),
-          el('li', {}, _('Hunspell (MPL 1.1) with Hunspell dictionaries, each under its own license: spell checking')),
-          el('li', {}, _('franc, MIT License: tells which language a text is in')),
-          el('li', {}, _('Bergamot, Firefox’s translation engine, and Mozilla’s translation models, Mozilla Public License 2.0: translation')),
-          el('li', {}, _('HarfBuzz (Old MIT) as harfbuzzjs (MIT License): shapes text in any script for saved PDFs, and cuts fonts down to the letters used')),
-          el('li', {}, _('bidi-js, MIT License: puts right-to-left and left-to-right text in order')),
-          el('li', {}, _('Noto fonts (Google), SIL Open Font License 1.1: text in scripts other fonts lack')),
-          el('li', {}, _('Fonts from Fontsource, each under its own free license (SIL Open Font License or Apache License 2.0); fonts made from a scan are changed copies, renamed as the Open Font License asks'))),
-        el('p', {}, _('Noteshack’s own code is released under the MIT License. The full license texts are in the app’s source: LICENSE, and the vendor folder for each library.'))),
-      el('details', { class: 'about-more' }, el('summary', {}, _('Trademarks')),
-        el('p', {}, _('Adobe, Acrobat and ClearScan are trademarks of Adobe. Microsoft, Word and Calibri are trademarks of Microsoft. Arial and Times New Roman are trademarks of The Monotype Corporation. They are named only to describe compatibility; Noteshack is not affiliated with or endorsed by them.'))));
-    dialog({ title: _('About Noteshack'), body });
-  }
-
-  /* =========================================================== find & replace */
-
-  const findState = { open: false, ranges: [], texts: [], cur: -1 };
-  const findQ = $('#find-q');
-  const findR = $('#find-r');
-  const hasHighlights = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined';
-
-  function openFind(replace) {
-    const s = getSelection();
-    const selText = selectionInEditor() && !s.isCollapsed ? s.toString() : '';
-    $('#find').hidden = false;
-    $('#find').classList.toggle('with-replace', !!replace || !!findR.value);
-    findState.open = true;
-    if (selText && !selText.includes('\n') && selText.length < 200) findQ.value = selText;
-    const target = replace && findQ.value ? findR : findQ;
-    target.focus();
-    target.select();
-    runFind(true);
-  }
-
-  function closeFind(focusDoc) {
-    if (!findState.open) return;
-    $('#find').hidden = true;
-    findState.open = false;
-    const r = findState.ranges[findState.cur];
-    clearFindHighlights();
-    if (focusDoc) {
-      editor.focus({ preventScroll: true });
-      if (r) { getSelection().removeAllRanges(); getSelection().addRange(r); }
-    }
-    findState.ranges = [];
-  }
-
-  function clearFindHighlights() {
-    if (!hasHighlights) return;
-    CSS.highlights.delete('np-find');
-    CSS.highlights.delete('np-find-cur');
-  }
-
-  function findRegex(global) {
-    const q = findQ.value;
-    if (!q) return null;
-    let src = $('#find-regex').checked ? q : q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if ($('#find-word').checked) src = '(?<![\\p{L}\\p{N}_])(?:' + src + ')(?![\\p{L}\\p{N}_])';
-    try {
-      return new RegExp(src, (global ? 'g' : '') + ($('#find-case').checked ? '' : 'i') + 'u');
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function runFind(resetCursor) {
-    if (!findState.open) return;
-    const re = findRegex(true);
-    findState.ranges = [];
-    findState.texts = [];
-    const count = $('#find-count');
-    if (!re) {
-      clearFindHighlights();
-      count.textContent = re === false ? _('Bad pattern') : '';
-      count.classList.toggle('bad', re === false);
-      return;
-    }
-    count.classList.remove('bad');
-    const idx = textIndex();
-    let m;
-    while ((m = re.exec(idx.text)) && findState.ranges.length < 5000) {
-      if (!m[0]) { re.lastIndex++; continue; }
-      const r = idx.range(m.index, m.index + m[0].length);
-      if (r) { findState.ranges.push(r); findState.texts.push(m[0]); }
-    }
-    const n = findState.ranges.length;
-    if (resetCursor || findState.cur >= n) {
-      // start at the first match after the caret
-      findState.cur = -1;
-      if (n && savedRange) {
-        const at = findState.ranges.findIndex((r) => r.compareBoundaryPoints(Range.START_TO_START, savedRange) >= 0);
-        findState.cur = at;
-      }
-      if (findState.cur < 0 && n) findState.cur = 0;
-    }
-    paintFind();
-  }
-
-  const scheduleFind = debounce(() => runFind(false), 200);
-  findQ.addEventListener('input', debounce(() => runFind(true), 120));
-  ['find-case', 'find-word', 'find-regex'].forEach((id) => $('#' + id).addEventListener('change', () => runFind(true)));
-
-  function paintFind() {
-    const n = findState.ranges.length;
-    $('#find-count').textContent = findQ.value ? (n ? _('{at} of {total}', { at: findState.cur + 1, total: fmtNum(n) + (n >= 5000 ? '+' : '') }) : _('No results')) : '';
-    if (!hasHighlights) return;
-    CSS.highlights.set('np-find', new Highlight(...findState.ranges));
-    const cur = findState.ranges[findState.cur];
-    if (cur) {
-      CSS.highlights.set('np-find-cur', new Highlight(cur));
-      scrollRangeIntoView(cur);
-    } else CSS.highlights.delete('np-find-cur');
-  }
-
-  function scrollRangeIntoView(r) {
-    const rect = r.getBoundingClientRect();
-    const ws = workspace.getBoundingClientRect();
-    if (!rect.height && !rect.width) return;
-    if (rect.top < ws.top + 60 || rect.bottom > ws.bottom - 40) workspace.scrollTop += rect.top - ws.top - ws.height / 3;
-  }
-
-  function findStep(dir) {
-    if (!findState.open) { openFind(false); return; }
-    const n = findState.ranges.length;
-    if (!n) return;
-    findState.cur = (findState.cur + dir + n) % n;
-    paintFind();
-    if (!hasHighlights) {
-      const r = findState.ranges[findState.cur];
-      getSelection().removeAllRanges();
-      getSelection().addRange(r);
-    }
-  }
-
-  findQ.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
-  });
-  findR.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); if (mod(e) && e.altKey) replaceAll(); else replaceOne(); }
-  });
-  findR.addEventListener('focus', () => $('#find').classList.add('with-replace'));
-
-  function replacementFor(text) {
-    const rep = findR.value;
-    if (!$('#find-regex').checked) return rep;
-    const re = findRegex(false);
-    return re ? text.replace(re, rep) : rep;
-  }
-
-  function replaceOne() {
-    const r = findState.ranges[findState.cur];
-    if (!r) { runFind(true); return; }
-    const text = replacementFor(findState.texts[findState.cur]);
-    editor.focus({ preventScroll: true });
-    getSelection().removeAllRanges();
-    getSelection().addRange(r);
-    if (text) document.execCommand('insertText', false, text); else document.execCommand('delete');
-    afterEdit();
-    runFind(false);
-    paintFind();
-    findR.focus();
-  }
-
-  async function replaceAll() {
-    runFind(false);
-    const n = findState.ranges.length;
-    if (!n) return;
-    await saveNow('Before replace all');
-    editor.focus({ preventScroll: true });
-    for (let i = n - 1; i >= 0; i--) {
-      const text = replacementFor(findState.texts[i]);
-      getSelection().removeAllRanges();
-      getSelection().addRange(findState.ranges[i]);
-      if (text) document.execCommand('insertText', false, text); else document.execCommand('delete');
-    }
-    afterEdit();
-    runFind(true);
-    findR.focus();
-    toast(_n(n, 'Replaced {n} match', 'Replaced {n} matches'));
-
-  }
-
-  /* =========================================================== images */
-
-  let selectedImage = null;
-  const frame = $('#img-frame');
-
-  function selectImage(img) {
-    selectedImage = img;
-    selectNode(img);
-    positionImageFrame();
-    frame.hidden = false;
-    updateCtxBar();
-  }
-
-  function hideImageFrame() {
-    if (!selectedImage) return;
-    selectedImage = null;
-    frame.hidden = true;
-    updateCtxBar();
-  }
-
-  function positionImageFrame() {
-    if (!selectedImage) return;
-    if (!editor.contains(selectedImage)) { hideImageFrame(); return; }
-    const r = selectedImage.getBoundingClientRect();
-    const ws = workspace.getBoundingClientRect();
-    frame.style.left = (r.left - ws.left + workspace.scrollLeft) + 'px';
-    frame.style.top = (r.top - ws.top + workspace.scrollTop) + 'px';
-    frame.style.width = r.width + 'px';
-    frame.style.height = r.height + 'px';
-  }
-  window.addEventListener('resize', () => { positionImageFrame(); });
-
-  $('#img-handle').addEventListener('pointerdown', (e) => {
-    if (!selectedImage) return;
-    e.preventDefault();
-    const img = selectedImage;
-    const start = img.getBoundingClientRect();
-    const ratio = start.height / start.width;
-    const x0 = e.clientX;
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
-    let w = start.width;
-    const move = (ev) => {
-      w = Math.max(24, start.width + (ev.clientX - x0));
-      frame.style.width = w + 'px';
-      frame.style.height = w * ratio + 'px';
-    };
-    const up = () => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', up);
-      handle.removeEventListener('pointercancel', up);
-      const er = editor.getBoundingClientRect();
-      const scale = er.width / editor.offsetWidth || 1;
-      const cs = getComputedStyle(editor);
-      const contentW = (editor.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) * scale;
-      const pct = clamp(Math.round((w / contentW) * 100), 5, 100);
-      setImage(img, (c) => { c.style.width = pct + '%'; });
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', up);
-    handle.addEventListener('pointercancel', up);
-  });
-
-  function setImage(img, change) {
-    const clone = img.cloneNode(false);
-    change(clone);
-    const tok = uid();
-    clone.setAttribute('data-np-t', tok);
-    const next = replaceUndoable(img, clone.outerHTML, 'img[data-np-t="' + tok + '"]');
-    if (next) {
-      if (next.complete) selectImage(next); else next.addEventListener('load', () => selectImage(next), { once: true });
-    } else hideImageFrame();
-  }
-
-  function readAsDataURL(file) {
-    return new Promise((resolve, reject) => {
-      const fr = new FileReader();
-      fr.onload = () => resolve(fr.result);
-      fr.onerror = () => reject(fr.error);
-      fr.readAsDataURL(file);
-    });
-  }
-
-  // Large photos are scaled down so a document stays light enough to save.
-  async function prepareImage(file) {
-    // a picture a browser cannot show by itself (TIFF, EMF, WMF): drawn as a PNG first
-    if (!/^image\/(png|jpeg|gif|webp|bmp|svg\+xml)$/.test(file.type)) {
-      const pic = await NpImages.forWeb(new Uint8Array(await file.arrayBuffer()));
-      if (!pic) throw new Error(_('That image could not be read.'));
-      file = new File([pic.bytes], file.name, { type: pic.mime });
-    }
-    if (file.type === 'image/gif' || (file.size < 300 * 1024 && /^image\/(png|jpeg)$/.test(file.type))) return readAsDataURL(file);
-    const url = URL.createObjectURL(file);
-    try {
-      const img = await new Promise((resolve, reject) => {
-        const i = new Image();
-        i.onload = () => resolve(i);
-        i.onerror = () => reject(new Error(_('That image could not be read.')));
-        i.src = url;
-      });
-      const max = 1800;
-      const w0 = img.naturalWidth || 800;
-      const h0 = img.naturalHeight || 600;
-      const scale = Math.min(1, max / Math.max(w0, h0));
-      const c = document.createElement('canvas');
-      c.width = Math.round(w0 * scale);
-      c.height = Math.round(h0 * scale);
-      const ctx = c.getContext('2d');
-      const png = file.type === 'image/png' || file.type === 'image/svg+xml';
-      if (!png) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
-      ctx.drawImage(img, 0, 0, c.width, c.height);
-      return c.toDataURL(png ? 'image/png' : 'image/jpeg', 0.86);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }
-
-  async function insertImageFile(file) {
-    try {
-      const src = await prepareImage(file);
-      const alt = file.name ? file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ') : '';
-      exec('insertHTML', '<img src="' + src + '" alt="' + escapeHtml(alt) + '">');
-    } catch (e) {
-      toast(e.message || _('That image could not be added.'));
-    }
-  }
-
-  async function editAlt(img) {
-    const v = await promptDialog(_('Alt text'), _('Describe the image for screen readers and when it cannot load'), img.getAttribute('alt') || '');
-    if (v == null) return;
-    setImage(img, (c) => c.setAttribute('alt', v));
-  }
-
-  async function imageUrlDialog() {
-    restoreSelection();
-    const range = currentRange();
-    const v = await promptDialog(_('Image from a link'), _('Image address (https://…)'), '', { placeholder: 'https://example.com/picture.jpg', ok: _('Insert') });
-    if (!v) return;
-    if (!/^https?:\/\//i.test(v.trim())) { toast(_('Use an address starting with https://')); return; }
-    editor.focus();
-    if (range) { getSelection().removeAllRanges(); getSelection().addRange(range); }
-    exec('insertHTML', '<img src="' + escapeHtml(v.trim()) + '" alt="">');
-  }
-
-  $('#file-image').addEventListener('change', (e) => {
-    const f = e.target.files[0];
-    e.target.value = '';
-    if (f) insertImageFile(f);
-  });
-
-  workspace.addEventListener('scroll', () => { if (selectedImage) positionImageFrame(); }, { passive: true });
-
-  /* =========================================================== tables */
-
-  function insertTable(rows, cols) {
-    let html = '<table><tbody>';
-    for (let r = 0; r < rows; r++) {
-      html += '<tr>';
-      for (let c = 0; c < cols; c++) html += r === 0 && rows > 1 ? '<th><br></th>' : '<td><br></td>';
-      html += '</tr>';
-    }
-    html += '</tbody></table><p><br></p>';
-    exec('insertHTML', html);
-    const tables = $$('table', editor);
-    const s = getSelection();
-    const near = tables.find((t) => s.rangeCount && t.compareDocumentPosition(s.getRangeAt(0).startContainer) & Node.DOCUMENT_POSITION_FOLLOWING && t.nextElementSibling && t.nextElementSibling.contains(s.getRangeAt(0).startContainer));
-    const t = near || tables[tables.length - 1];
-    if (t && t.rows[0]) caretTo(t.rows[0].cells[0]);
-  }
-
-  function emptyCell(tag) { return '<' + tag + '><br></' + tag + '>'; }
-
-  function tableOp(op) {
-    const cell = closestInEditor('td,th');
-    if (!cell) return;
-    const table = cell.closest('table');
-    if (op === 'del-table') { selectNode(table); exec('delete'); return; }
-    const rIdx = cell.parentElement.rowIndex;
-    const cIdx = cell.cellIndex;
-    const clone = table.cloneNode(true);
-    const rows = Array.from(clone.rows);
-    const row = rows[rIdx];
-    let target = [rIdx, cIdx];
-    if (op === 'row-above' || op === 'row-below') {
-      const n = Array.from(row.cells).reduce((s, c) => s + (c.colSpan || 1), 0);
-      const nr = document.createElement('tr');
-      nr.innerHTML = Array(n).fill(emptyCell('td')).join('');
-      if (op === 'row-above' && rIdx === 0 && row.cells[0].tagName === 'TH') {
-        // a row above the header row becomes the new header
-        nr.innerHTML = Array(n).fill(emptyCell('th')).join('');
-        row.innerHTML = Array.from(row.cells).map((c) => '<td' + (c.colSpan > 1 ? ' colspan="' + c.colSpan + '"' : '') + '>' + c.innerHTML + '</td>').join('');
-      }
-      row.parentNode.insertBefore(nr, op === 'row-above' ? row : row.nextSibling);
-      target = [op === 'row-above' ? rIdx : rIdx + 1, Math.min(cIdx, n - 1)];
-    } else if (op === 'col-left' || op === 'col-right') {
-      for (const r of rows) {
-        const ref = r.cells[Math.min(cIdx, r.cells.length - 1)];
-        const tag = ref ? ref.tagName.toLowerCase() : 'td';
-        const tmp = document.createElement('tr');
-        tmp.innerHTML = emptyCell(tag);
-        const nc = tmp.firstChild;
-        if (!ref) r.appendChild(nc);
-        else r.insertBefore(nc, op === 'col-left' ? ref : ref.nextSibling);
-      }
-      target = [rIdx, op === 'col-left' ? cIdx : cIdx + 1];
-    } else if (op === 'del-row') {
-      if (rows.length <= 1) { selectNode(table); exec('delete'); return; }
-      row.remove();
-      target = [Math.min(rIdx, rows.length - 2), cIdx];
-    } else if (op === 'del-col') {
-      if (rows.every((r) => r.cells.length <= 1)) { selectNode(table); exec('delete'); return; }
-      for (const r of rows) if (r.cells[cIdx]) r.cells[cIdx].remove();
-      target = [rIdx, Math.max(0, cIdx - 1)];
-    } else if (op === 'header') {
-      const first = rows[0];
-      const toTag = first.cells[0] && first.cells[0].tagName === 'TH' ? 'td' : 'th';
-      first.innerHTML = Array.from(first.cells).map((c) => '<' + toTag + (c.colSpan > 1 ? ' colspan="' + c.colSpan + '"' : '') + '>' + c.innerHTML + '</' + toTag + '>').join('');
-    }
-    const tok = uid();
-    clone.setAttribute('data-np-t', tok);
-    const next = replaceUndoable(table, clone.outerHTML, 'table[data-np-t="' + tok + '"]');
-    if (next) {
-      const r = next.rows[clamp(target[0], 0, next.rows.length - 1)];
-      const c = r && r.cells[clamp(target[1], 0, r.cells.length - 1)];
-      if (c) caretTo(c, true);
-    }
-    updateCtxBar();
-  }
-
-  function moveCell(cell, dir) {
-    const table = cell.closest('table');
-    const cells = $$('th,td', table).filter((c) => c.closest('table') === table);
-    const i = cells.indexOf(cell);
-    const next = cells[i + dir];
-    if (next) { selectNode(next, true); return; }
-    if (dir > 0) {
-      caretTo(cells[cells.length - 1], true);
-      tableOp('row-below');
-      const row = closestInEditor('tr');
-      if (row && row.cells[0]) caretTo(row.cells[0]);
-    }
   }
 
   /* =========================================================== files */
@@ -3652,9 +2970,7 @@
     download(new Blob(parts, { type: 'application/json' }), 'noteshack-backup-' + stamp + '.json');
     toast(_n(n, 'Backup downloaded ({n} document)', 'Backup downloaded ({n} documents)'));
     // backed up: the reminder starts afresh (three days from the next change)
-    setNum(BACKUP_SINCE, 0);
-    setNum(BACKUP_LATER, 0);
-    setNum(BACKUP_LATERS, 0);
+    NpNotes.backedUp();
     const note = document.querySelector('.backup-note');
     if (note) note.remove();
   }

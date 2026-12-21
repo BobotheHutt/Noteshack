@@ -11,7 +11,7 @@
    answered only by an exact match, so a page never runs with an older
    release's code. A library is fetched with VENDOR added to its address, so
    no cache on the way (Cloudflare's) can hand back an older copy. */
-const CACHE = 'noteshack-v82';
+const CACHE = 'noteshack-v83';
 const VENDOR = 'noteshack-vendor-11';
 // what the page loads, as it asks for it (tests/release.spec.mjs checks the list)
 const V = '?v=' + CACHE.slice('noteshack-v'.length);
@@ -20,7 +20,8 @@ const ASSETS = ['./', './icon.svg', './icon-192.png', './icon-512.png', './icon-
   'styles.css', 'js/boot.js', 'js/i18n.js', 'locales/es.js', 'locales/fr.js', 'locales/de.js', 'locales/pt.js', 'locales/it.js',
   'js/icons.js', 'js/sanitize.js', 'js/markdown.js', 'js/zip.js', 'js/docx.js', 'js/store.js', 'js/records.js', 'js/protect.js',
   'js/qpdf-worker.js', 'js/fonts.js', 'js/lang.js', 'js/device.js', 'js/spell.js', 'js/spellworker.js', 'js/remote.js',
-  'js/translate.js', 'js/shaping.js', 'js/pdf.js', 'js/images.js', 'js/scanfont.js', 'js/app.js'
+  'js/translate.js', 'js/shaping.js', 'js/pdf.js', 'js/images.js', 'js/scanfont.js', 'js/tables.js', 'js/picture.js',
+  'js/find.js', 'js/notes.js', 'js/app.js'
 ].map((f) => './' + f + V));
 
 self.addEventListener('install', (e) => {
