@@ -1,6 +1,6 @@
 // A PDF (or an image, which opens as one) exported as another kind of file.
 import fs from 'node:fs';
-import { test, expect, openFile, waitToast, exportType } from './helpers.mjs';
+import { test, expect, openFile, waitToast, exportType, fixture } from './helpers.mjs';
 
 const text = async (dl) => fs.readFileSync(await dl.path(), 'utf8');
 
@@ -180,4 +180,102 @@ test('a document in a right-to-left language is a right-to-left Word file', asyn
   expect(en.doc).not.toContain('<w:bidi/>');
   expect(en.doc).toContain('<w:jc w:val="right"/>');
   expect(en.doc).toContain('<w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">مرحبا</w:t>');
+});
+
+// A Word file made here: its parts, and pictures under word/media
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const wordFile = (p, { body, media = {}, strict = false, main = 'word/document.xml', styles = null, raw = null }) => p.evaluate(async ({ body, media, strict, main, styles, raw }) => {
+  const ns = strict ? { w: 'http://purl.oclc.org/ooxml/wordprocessingml/main', r: 'http://purl.oclc.org/ooxml/officeDocument/relationships', a: 'http://purl.oclc.org/ooxml/drawingml/main' }
+    : { w: 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', r: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', a: 'http://schemas.openxmlformats.org/drawingml/2006/main' };
+  const rel = (type) => ns.r + '/' + type;
+  const dir = main.slice(0, main.lastIndexOf('/') + 1);
+  const name = main.slice(dir.length);
+  const pics = Object.keys(media);
+  const files = [
+    { name: '_rels/.rels', data: '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="' + rel('officeDocument') + '" Target="' + main + '"/></Relationships>' },
+    { name: dir + '_rels/' + name + '.rels', data: '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      pics.map((f, i) => '<Relationship Id="rP' + i + '" Type="' + rel('image') + '" Target="media/' + f + '"/>').join('') +
+      (styles ? '<Relationship Id="rS" Type="' + rel('styles') + '" Target="styles.xml"/>' : '') + '</Relationships>' },
+    { name: main, data: raw || '<w:document xmlns:w="' + ns.w + '" xmlns:r="' + ns.r + '" xmlns:a="' + ns.a + '"><w:body>' +
+      body.replace(/PIC(\d)/g, (_m, i) => '<w:r><w:drawing><a:graphic><a:graphicData><a:blip r:embed="rP' + i + '"/></a:graphicData></a:graphic></w:drawing></w:r>') + '</w:body></w:document>' }
+  ];
+  if (styles) files.push({ name: dir + 'styles.xml', data: '<w:styles xmlns:w="' + ns.w + '">' + styles + '</w:styles>' });
+  for (const f of pics) files.push({ name: dir + 'media/' + f, data: Uint8Array.from(atob(media[f]), (c) => c.charCodeAt(0)) });
+  return [...new Uint8Array(await NpZip.write(files, 'application/zip').arrayBuffer())];
+}, { body, media, strict, main, styles, raw });
+const openWord = (p, bytes) => p.evaluate(async (b) => {
+  try { return await NpDocx.import(Uint8Array.from(b).buffer); } catch (e) { return { error: e.message }; }
+}, bytes);
+const b64 = (name) => fs.readFileSync(fixture(name)).toString('base64');
+
+test('a Word file’s pictures show whatever their format: TIFF, EMF and WMF drawn; what cannot be shown is left out and said', async ({ app: p }) => {
+  const bytes = await wordFile(p, {
+    body: '<w:p>PIC0PIC1PIC2PIC3PIC4</w:p>',
+    media: { 'a.emf': b64('word-picture.emf'), 'b.wmf': b64('word-picture.wmf'), 'c.tif': b64('word-picture.tif'), 'd.png': Buffer.from('not a picture').toString('base64'),
+      'e.png': fs.readFileSync(fixture('word-picture.tif')).toString('base64') } // named .png, but a TIFF
+  });
+  const word = await openWord(p, bytes);
+  expect(word.picturesLeftOut).toBe(1);
+  const srcs = [...word.html.matchAll(/<img src="([^"]+)"/g)].map((m) => m[1]);
+  expect(srcs).toHaveLength(4);
+  expect(srcs.every((s) => s.startsWith('data:image/png;base64,'))).toBe(true);
+  // each drawn as it is: the drawings red on the left and blue on the right, the TIFF green
+  const colours = await p.evaluate(async (srcs) => Promise.all(srcs.map(async (s) => {
+    const img = new Image(); img.src = s; await img.decode();
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    const px = (x) => Array.from(g.getImageData(Math.floor(img.width * x), Math.floor(img.height / 2), 1, 1).data.slice(0, 3)).map((v) => (v > 128 ? 1 : 0)).join('');
+    return [px(0.25), px(0.75)];
+  })), srcs);
+  expect(colours).toEqual([['100', '001'], ['100', '001'], ['010', '010'], ['010', '010']]);
+  // opened in the app, it says so
+  await p.setInputFiles('#file-open', { name: 'Pictures.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from(bytes) });
+  await expect(p.locator('#toast')).toContainText('1 picture in a format Noteshack can’t show was left out.');
+  await expect(p.locator('#editor img')).toHaveCount(4);
+  // the same for a picture put into a text document: a TIFF or a drawing shows
+  await p.click('#editor');
+  await p.keyboard.press('Control+End');
+  await p.setInputFiles('#file-image', fixture('word-picture.tif'));
+  await p.setInputFiles('#file-image', fixture('word-picture.emf'));
+  await expect(p.locator('#editor img')).toHaveCount(6);
+  expect(await p.locator('#editor img').evaluateAll((l) => l.slice(4).map((i) => i.src.slice(0, 22) + ':' + (i.naturalWidth > 0)))).toEqual(['data:image/png;base64,:true', 'data:image/png;base64,:true']);
+});
+
+test('a Strict Word file opens with its text, styles and sizes, from wherever its document is', async ({ app: p }) => {
+  const bytes = await wordFile(p, {
+    strict: true, main: 'word/main.xml',
+    styles: '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:rPr><w:b w:val="true"/></w:rPr></w:style>',
+    body: '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Strict title</w:t></w:r></w:p>' +
+      '<w:p><w:pPr><w:ind w:left="0.5in"/><w:jc w:val="end"/></w:pPr><w:r><w:rPr><w:sz w:val="14pt"/><w:i w:val="true"/></w:rPr><w:t>Big words</w:t></w:r></w:p>' +
+      '<w:sectPr><w:pgSz w:w="21cm" w:h="29.7cm"/><w:pgMar w:top="1in" w:right="1in" w:bottom="1in" w:left="2.54cm"/></w:sectPr>'
+  });
+  const word = await openWord(p, bytes);
+  expect(word.error).toBeUndefined();
+  expect(word.html).toMatch(/<h1[^>]*>Strict title<\/h1>/);
+  expect(word.html).toContain('<p style="margin-left: 48px; text-align: right;"><em><span style="font-size: 14pt">Big words</span></em></p>');
+  expect(word.settings.paper).toBe('a4');
+  expect(word.settings.marginsIn).toEqual([1, 1, 1, 1]);
+});
+
+test('a Word file that is damaged, empty, or unpacks to far more than it says is refused with a reason, before it fills the memory', async ({ app: p }) => {
+  const damaged = await openWord(p, await wordFile(p, { body: '', raw: '<w:document xmlns:w="' + W + '"><w:body><w:p>' }));
+  expect(damaged.error).toBe('That Word file is damaged and cannot be opened.');
+  const empty = await openWord(p, await wordFile(p, { body: '', raw: '<w:document xmlns:w="urn:not-word"><w:body/></w:document>' }));
+  expect(empty.error).toBe('That file has no Word document inside it.');
+  // a part that says it is 100 bytes and unpacks to 20 MB
+  const bomb = await p.evaluate(async () => {
+    const zeros = new Uint8Array(20 * 1024 * 1024);
+    const packed = new Uint8Array(await new Response(new Blob([zeros]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+    const name = new TextEncoder().encode('word/document.xml');
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true); local.setUint16(8, 8, true); local.setUint32(18, packed.length, true); local.setUint32(22, 100, true); local.setUint16(26, name.length, true);
+    const central = new DataView(new ArrayBuffer(46));
+    central.setUint32(0, 0x02014b50, true); central.setUint16(10, 8, true); central.setUint32(20, packed.length, true); central.setUint32(24, 100, true); central.setUint16(28, name.length, true);
+    const cdAt = 30 + name.length + packed.length;
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, 1, true); end.setUint16(10, 1, true); end.setUint32(12, 46 + name.length, true); end.setUint32(16, cdAt, true);
+    const buf = await new Blob([local, name, packed, central, name, end]).arrayBuffer();
+    try { await NpDocx.import(buf); return 'opened'; } catch (e) { return e.message; }
+  });
+  expect(bomb).toBe('That Word file is damaged and cannot be opened.');
 });

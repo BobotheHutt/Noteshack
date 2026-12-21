@@ -12,7 +12,7 @@
    release's code. A library is fetched with VENDOR added to its address, so
    no cache on the way (Cloudflare's) can hand back an older copy. */
 const CACHE = 'noteshack-v76';
-const VENDOR = 'noteshack-vendor-10';
+const VENDOR = 'noteshack-vendor-11';
 // what the page loads, as it asks for it (tests/release.spec.mjs checks the list)
 const V = '?v=' + CACHE.slice('noteshack-v'.length);
 const ASSETS = ['./', './icon.svg', './manifest.webmanifest'].concat([

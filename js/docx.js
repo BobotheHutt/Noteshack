@@ -21,7 +21,8 @@
     styles: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles',
     numbering: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering',
     link: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink',
-    image: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image'
+    image: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image',
+    theme: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme'
   };
 
   const x = (s) => String(s)
@@ -609,6 +610,34 @@
     darkYellow: '#808000', darkGray: '#808080', lightGray: '#c0c0c0', black: '#000000', white: '#ffffff'
   };
 
+  // Word's Strict format names everything differently: read as the usual names
+  const STRICT = [
+    ['http://purl.oclc.org/ooxml/wordprocessingml/main', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'],
+    ['http://purl.oclc.org/ooxml/officeDocument/relationships', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'],
+    ['http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing', 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'],
+    ['http://purl.oclc.org/ooxml/drawingml/picture', 'http://schemas.openxmlformats.org/drawingml/2006/picture'],
+    ['http://purl.oclc.org/ooxml/drawingml/main', 'http://schemas.openxmlformats.org/drawingml/2006/main']
+  ];
+  // a part's path from the folder of the part that names it
+  function partPath(dir, target) {
+    const out = [];
+    for (const seg of (target.startsWith('/') ? target.slice(1) : dir + target).split('/')) {
+      if (seg === '..') out.pop();
+      else if (seg && seg !== '.') out.push(seg);
+    }
+    return out.join('/');
+  }
+  // a length: a number (in the attribute's own unit, `unitPt` points each),
+  // or a number and a unit ("2.5cm", "12pt", "1in")
+  const UNIT_PT = { pt: 1, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, pc: 12, pi: 12 };
+  function measure(v, unitPt) {
+    if (v == null || v === '') return null;
+    const m = /^\s*(-?[\d.]+)\s*(pt|in|cm|mm|pc|pi)?\s*$/.exec(v);
+    if (!m) return null;
+    const n = parseFloat(m[1]);
+    if (!isFinite(n)) return null;
+    return m[2] ? Math.round(n * UNIT_PT[m[2]] / (unitPt === 1 ? 0.05 : 0.5)) : Math.trunc(n);
+  }
   const kids = (el, name) => (el ? Array.from(el.children).filter((c) => !name || c.localName === name) : []);
   const kid = (el, name) => kids(el, name)[0] || null;
   const attr = (el, name) => (el ? el.getAttributeNS(NS.w, name) || el.getAttribute('w:' + name) : null);
@@ -633,16 +662,46 @@
   // paragraph or run.
   async function importDocx(buffer) {
     const zip = await NpZip.read(buffer);
-    const parse = (s) => (s ? new DOMParser().parseFromString(s, 'application/xml') : null);
-    const doc = parse(await zip.text('word/document.xml'));
-    if (!doc) throw new Error(_('That file has no Word document inside it.'));
-    const rels = parse(await zip.text('word/_rels/document.xml.rels'));
-    const stylesXml = parse(await zip.text('word/styles.xml'));
-    const numbering = parse(await zip.text('word/numbering.xml'));
-    const theme = parse(await zip.text('word/theme/theme1.xml'));
+    // Every part is read here: a Strict file (Word's "Strict Open XML") in
+    // the usual names, and a part that is not well-formed XML as missing
+    const part = async (path) => {
+      let s = path && (await zip.text(path));
+      if (!s) return null;
+      for (const [strict, usual] of STRICT) s = s.split(strict).join(usual);
+      const d = new DOMParser().parseFromString(s, 'application/xml');
+      return d.getElementsByTagName('parsererror').length ? false : d;
+    };
+    // a part's relationships: id → { type, target (its path in the file, or an address) }
+    const relsOf = async (path) => {
+      const m = new Map();
+      const slash = path.lastIndexOf('/');
+      const dir = path.slice(0, slash + 1);
+      const d = await part(dir + '_rels/' + path.slice(slash + 1) + '.rels');
+      if (d) {
+        for (const r of d.getElementsByTagName('Relationship')) {
+          const target = r.getAttribute('Target') || '';
+          const ext = r.getAttribute('TargetMode') === 'External';
+          m.set(r.getAttribute('Id'), { type: r.getAttribute('Type'), target: ext ? target : partPath(dir, target) });
+        }
+      }
+      return m;
+    };
+    // the document itself: where the package says it is (word/document.xml as a rule)
+    const top = await relsOf('');
+    const main = ([...top.values()].find((r) => r.type === REL.doc) || { target: 'word/document.xml' }).target;
+    const doc = await part(main);
+    if (doc === false) throw new Error(_('That Word file is damaged and cannot be opened.'));
+    if (!doc || !doc.getElementsByTagNameNS(NS.w, 'body')[0]) throw new Error(_('That file has no Word document inside it.'));
+    const rels = await relsOf(main);
+    // a part the document names, or where Word keeps it (beside the document)
+    const dir = main.slice(0, main.lastIndexOf('/') + 1);
+    const partOf = (type, usual) => ([...rels.values()].find((r) => r.type === type) || { target: dir + usual }).target;
+    const stylesXml = (await part(partOf(REL.styles, 'styles.xml'))) || null;
+    const numbering = (await part(partOf(REL.numbering, 'numbering.xml'))) || null;
+    const theme = (await part(partOf(REL.theme, 'theme/theme1.xml'))) || null;
 
     const relMap = new Map();
-    if (rels) for (const r of rels.getElementsByTagName('Relationship')) relMap.set(r.getAttribute('Id'), r.getAttribute('Target'));
+    for (const [id, r] of rels) relMap.set(id, r.target);
 
     // the theme's fonts, which styles may name instead of a font
     const themeFont = {};
@@ -653,10 +712,10 @@
         if (latin && latin.getAttribute('typeface')) themeFont[k] = latin.getAttribute('typeface');
       }
     }
-    const tw = (el, name) => {
-      const v = attr(el, name);
-      return v == null || v === '' ? null : parseInt(v, 10);
-    };
+    // a length in twips: a number, or with its unit as a Strict file writes it ("2.5cm")
+    const tw = (el, name) => measure(attr(el, name), 1);
+    // a size in half-points ("24", or "12pt")
+    const hps = (el, name) => measure(attr(el, name), 0.1);
 
     // what a pPr names: indent (twips), spacing (twips; line in 240ths, or
     // twips for exact and at least), alignment, list, contextual spacing
@@ -723,7 +782,7 @@
       if (u) r.u = attr(u, 'val') !== 'none';
       const color = attr(kid(rPr, 'color'), 'val');
       if (color) r.color = /^[0-9a-f]{6}$/i.test(color) ? color.toUpperCase() : null;
-      const sz = tw(kid(rPr, 'sz'), 'val');
+      const sz = hps(kid(rPr, 'sz'), 'val');
       if (sz) r.sz = sz;
       const fonts = kid(rPr, 'rFonts');
       if (fonts) {
@@ -899,18 +958,17 @@
     const px = (twips) => Math.round(twips / 15) + 'px';
 
     const images = new Map();
+    let leftOut = 0; // pictures in a format Noteshack cannot show
     async function imageFor(rid) {
       if (images.has(rid)) return images.get(rid);
       const target = relMap.get(rid);
       let src = null;
-      if (target) {
-        const path = target.startsWith('/') ? target.slice(1) : 'word/' + target.replace(/^\.\//, '');
-        const bytes = await zip.bytes(path);
-        if (bytes) {
-          const ext = (path.split('.').pop() || 'png').toLowerCase();
-          const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'bmp' ? 'image/bmp' : 'image/png';
-          src = 'data:' + mime + ';base64,' + bytesToB64(bytes);
-        }
+      const bytes = target ? await zip.bytes(target) : null;
+      if (bytes) {
+        // as a browser can show it (TIFF, EMF and WMF drawn as PNG), or left out and counted
+        const pic = await NpImages.forWeb(bytes);
+        if (pic) src = 'data:' + pic.mime + ';base64,' + bytesToB64(pic.bytes);
+        else leftOut++;
       }
       images.set(rid, src);
       return src;
@@ -1219,7 +1277,8 @@
     }
 
     const bodyEl = doc.getElementsByTagNameNS(NS.w, 'body')[0];
-    return { html: bodyEl ? await body(bodyEl) : '', settings };
+    const html = await body(bodyEl);
+    return { html, settings, picturesLeftOut: leftOut };
   }
 
   window.NpDocx = { export: exportDocx, import: importDocx };

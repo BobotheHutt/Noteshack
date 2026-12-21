@@ -100,6 +100,12 @@ a numbered list inside a numbered list is a deeper level of the same Word
 list, a cell spanning rows is Word's merge (and read back as one), and a
 document in a right-to-left language is written right to left (in such a
 paragraph Word's "left" means where lines start, both ways).
+Every part of a Word file is read through `part()` in `importDocx`: Strict
+files (Word's "Strict Open XML") are read as the usual names, sizes may
+carry units, and the document is found from the package's relationships.
+Pictures go through `NpImages.forWeb` (by their bytes; TIFF, EMF and WMF
+drawn as PNG), as do pictures put into a text document. `js/zip.js` stops
+a part past its declared size and a file at 512 MB unpacked.
 **Check a change against LibreOffice**: `node tools/docx-compare.mjs
 file.docx` (with `node tests/server.mjs 8123` running) lists each paragraph's
 number and text position in both; LibreOffice and poppler are on this
@@ -228,10 +234,12 @@ out in the browser, nothing sent:
 ## Open work
 
 0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69), #4 (v70),
-   #2 (v71), #6 (v72), #1 (v73), #7 (v74) and #8 (v75) are done; #9 (v76)
-   is built on the work branch, to go out with #10 (both Word files). Next,
-   one at a time with the owner agreeing each plan: 10–13, then the
-   improvements. Tick them off there as they land.
+   #2 (v71), #6 (v72), #1 (v73), #7 (v74), #8 (v75), #9 and #10 (v76) are
+   done. Next, one at a time with the owner agreeing each plan: 11–13, then
+   the improvements. Found along the way, not yet planned: editing a table
+   with cells spanning rows (insert/delete row or column work by cell, not
+   by grid), and an opened right-to-left Word file's indents shown on the
+   physical left. Tick them off there as they land.
 1. Later, only if asked: translation with your own key (DeepL, Google…); a
    Buy Me a Coffee link.
 2. Reading a scan in WebKit once found no text (not seen again). A test

@@ -24,6 +24,9 @@ Third-party libraries, unmodified:
 - opentype/   opentype.js 1.3.4, MIT. Builds fonts from a scan's own letters.
 - utif/       UTIF.js (utif2 4.1.0, Photopea), MIT, with pako 2.1.0's inflate
               (MIT) that it uses for compressed TIFFs. Reads TIFF images.
+- metafile/   EMFJS and WMFJS from rtf.js 3.0.9 (Thomas Bluemel), MIT. Draw
+              the EMF and WMF pictures in Word files (charts, diagrams,
+              logos), loaded only for those.
 
 - fonts/      31 common document fonts from Fontsource (5.3.x), Latin set,
               WOFF and WOFF2; each folder holds its license (SIL Open Font

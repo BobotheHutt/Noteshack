@@ -111,6 +111,107 @@
     return b ? { type: b.type, bytes: new Uint8Array(await b.arrayBuffer()) } : null;
   };
 
+  /* ----- a picture for a page: what a browser can show ----- */
+
+  // What a picture is, from its first bytes (a name or type can be wrong)
+  function sniff(u8) {
+    const at = (i, ...b) => b.every((v, k) => u8[i + k] === v);
+    if (at(0, 0x89, 0x50, 0x4e, 0x47)) return 'png';
+    if (at(0, 0xff, 0xd8, 0xff)) return 'jpeg';
+    if (at(0, 0x47, 0x49, 0x46, 0x38)) return 'gif';
+    if (at(0, 0x42, 0x4d)) return 'bmp';
+    if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'webp';
+    if (at(0, 0x49, 0x49, 0x2a, 0x00) || at(0, 0x4d, 0x4d, 0x00, 0x2a)) return 'tiff';
+    if (at(0, 0x01, 0x00, 0x00, 0x00) && at(40, 0x20, 0x45, 0x4d, 0x46)) return 'emf'; // " EMF" in its header
+    if (at(0, 0xd7, 0xcd, 0xc6, 0x9a) || (at(0, 0x01, 0x00, 0x09, 0x00) || at(0, 0x02, 0x00, 0x09, 0x00))) return 'wmf';
+    const head = new TextDecoder().decode(u8.subarray(0, 512)).trimStart();
+    if (/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[^>]*>\s*)?<svg[\s>]/i.test(head)) return 'svg';
+    return null;
+  }
+  const WEB = { png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp', svg: 'image/svg+xml' };
+
+  let metafile = null;
+  function loadMetafile() {
+    if (!metafile) {
+      metafile = Promise.all([loadScript('vendor/metafile/EMFJS.bundle.min.js'), loadScript('vendor/metafile/WMFJS.bundle.min.js')]);
+      metafile.catch(() => { metafile = null; });
+    }
+    return metafile;
+  }
+
+  // a drawing (SVG) as a PNG, at twice its size for sharpness, 1,800 pixels at most
+  async function svgToPng(svg, w, h) {
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }));
+    try {
+      const img = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = url; });
+      const k = Math.min(2, 1800 / Math.max(w, h, 1));
+      const c = canvasOf(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return (await toBytes(c, 'image/png')).bytes;
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  // An EMF or WMF (Windows drawings, common in Word files) drawn as a PNG
+  async function metafileToPng(u8, kind) {
+    await loadMetafile();
+    const buf = u8.slice().buffer;
+    const d = new DataView(buf);
+    let w;
+    let h;
+    let xExt;
+    let yExt;
+    if (kind === 'emf') {
+      // its bounds in device units, and its frame in hundredths of a millimetre
+      const [l, t, r, b] = [8, 12, 16, 20].map((o) => d.getInt32(o, true));
+      xExt = r - l + 1;
+      yExt = b - t + 1;
+      const [fl, ft, fr, fb] = [24, 28, 32, 36].map((o) => d.getInt32(o, true));
+      w = (fr - fl) / 2540 * 96 || xExt;
+      h = (fb - ft) / 2540 * 96 || yExt;
+    } else if (d.getUint32(0, true) === 0x9ac6cdd7) {
+      // a placeable WMF: its bounds, and how many units make an inch
+      const [l, t, r, b] = [6, 8, 10, 12].map((o) => d.getInt16(o, true));
+      const inch = d.getUint16(14, true) || 1440;
+      xExt = r - l;
+      yExt = b - t;
+      w = xExt / inch * 96;
+      h = yExt / inch * 96;
+    } else { xExt = w = 400; yExt = h = 300; }
+    if (!(w > 0 && h > 0 && xExt > 0 && yExt > 0)) return null;
+    const Lib = kind === 'emf' ? window.EMFJS : window.WMFJS;
+    Lib.loggingEnabled(false);
+    const svg = new Lib.Renderer(buf).render({ width: w + 'px', height: h + 'px', wExt: xExt, hExt: yExt, xExt, yExt, mapMode: 8 });
+    // the renderer nests each group in a frame the size of the drawing's
+    // scale (a ratio, not a size) and would cut off what lies past it; a
+    // clipping region the drawing sets itself still applies
+    for (const inner of svg.querySelectorAll('svg')) inner.setAttribute('overflow', 'visible');
+    return svgToPng(svg, w, h);
+  }
+
+  // A picture's bytes as a browser can show them: { mime, bytes }, TIFF,
+  // EMF and WMF drawn as PNG; null for what cannot be shown
+  async function forWeb(u8) {
+    const kind = sniff(u8);
+    if (WEB[kind]) return { mime: WEB[kind], bytes: u8 };
+    try {
+      if (kind === 'tiff') {
+        await loadUtif();
+        const buf = u8.slice().buffer;
+        const ifd = UTIF.decode(buf).filter((f) => f.t256 && !(f.t254 && f.t254[0] & 1))[0];
+        if (!ifd) return null;
+        UTIF.decodeImage(buf, ifd);
+        const c = canvasOf(ifd.width, ifd.height);
+        c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(UTIF.toRGBA8(ifd).buffer), ifd.width, ifd.height), 0, 0);
+        return { mime: 'image/png', bytes: (await toBytes(c, 'image/png')).bytes };
+      }
+      if (kind === 'emf' || kind === 'wmf') {
+        const png = await metafileToPng(u8, kind);
+        return png ? { mime: 'image/png', bytes: png } : null;
+      }
+    } catch (e) { /* drawn wrongly or not at all: left out */ }
+    return null;
+  }
+
   /* ----- in: an image file as a PDF ----- */
 
   // { bytes: the PDF, origin: what to save it back as }
@@ -310,5 +411,5 @@
     exts: format === 'jpeg' ? ['jpg', 'jpeg'] : format === 'tiff' ? ['tif', 'tiff'] : [FORMATS[format].ext]
   };
 
-  window.NpImages = { formatOf, toPdf, fromPdf, kind, label: (origin) => FORMATS[origin.format].name };
+  window.NpImages = { formatOf, toPdf, fromPdf, kind, forWeb, label: (origin) => FORMATS[origin.format].name };
 })();

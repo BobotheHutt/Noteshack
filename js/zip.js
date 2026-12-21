@@ -3,6 +3,7 @@
    entries uncompressed (valid for Word, and needs no compressor). */
 (function () {
   'use strict';
+  const _ = NpI18n.t; // the app's own language (js/i18n.js)
 
   const CRC_TABLE = (() => {
     const t = new Uint32Array(256);
@@ -20,10 +21,31 @@
     return (c ^ 0xffffffff) >>> 0;
   }
 
-  async function inflate(data) {
+  // A file may unpack to no more than this in all, and each part to no more
+  // than the size it declares: a small file made to unpack to gigabytes
+  // stops there, before the tab runs out of memory.
+  const MAX_MB = 512;
+  const tooBig = () => new Error(_('That file unpacks to more than {n} MB, too large to open.', { n: MAX_MB }));
+  // a part that unpacks to more than it says: not a file to trust
+  const damaged = () => new Error(_('That Word file is damaged and cannot be opened.'));
+
+  // → the part's bytes, unpacked a piece at a time and stopped past `limit` (`over` says why)
+  async function inflate(data, limit, over) {
     if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot read compressed files. Try a current Chrome, Edge, Firefox or Safari.');
-    const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    const parts = [];
+    let n = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      n += value.length;
+      if (n > limit) { reader.cancel().catch(() => {}); throw over(); }
+      parts.push(value);
+    }
+    const out = new Uint8Array(n);
+    let at = 0;
+    for (const v of parts) { out.set(v, at); at += v.length; }
+    return out;
   }
 
   /** @returns {Promise<{names: string[], bytes(name): Promise<Uint8Array|null>, text(name): Promise<string|null>}>} */
@@ -43,21 +65,27 @@
       if (dv.getUint32(p, true) !== 0x02014b50) break;
       const method = dv.getUint16(p + 10, true);
       const compSize = dv.getUint32(p + 20, true);
+      const size = dv.getUint32(p + 24, true);
       const nameLen = dv.getUint16(p + 28, true);
       const extraLen = dv.getUint16(p + 30, true);
       const commentLen = dv.getUint16(p + 32, true);
       const local = dv.getUint32(p + 42, true);
       const name = dec.decode(u8.subarray(p + 46, p + 46 + nameLen));
       const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
-      entries.set(name, { method, data: u8.subarray(start, start + compSize) });
+      entries.set(name, { method, size, data: u8.subarray(start, start + compSize) });
       p += 46 + nameLen + extraLen + commentLen;
     }
+    let left = MAX_MB * 1024 * 1024; // what the whole file may still unpack to
     async function bytes(name) {
       const e = entries.get(name);
       if (!e) return null;
-      if (e.method === 0) return e.data;
-      if (e.method === 8) return inflate(e.data);
-      throw new Error('Unsupported compression in ' + name);
+      let out;
+      if (e.method === 0) out = e.data;
+      else if (e.method === 8) out = await inflate(e.data, Math.min(e.size, left), e.size <= left ? damaged : tooBig);
+      else throw new Error('Unsupported compression in ' + name);
+      if (out.length > left) throw tooBig();
+      left -= out.length;
+      return out;
     }
     return {
       names: Array.from(entries.keys()),

@@ -3030,6 +3030,12 @@
 
   // Large photos are scaled down so a document stays light enough to save.
   async function prepareImage(file) {
+    // a picture a browser cannot show by itself (TIFF, EMF, WMF): drawn as a PNG first
+    if (!/^image\/(png|jpeg|gif|webp|bmp|svg\+xml)$/.test(file.type)) {
+      const pic = await NpImages.forWeb(new Uint8Array(await file.arrayBuffer()));
+      if (!pic) throw new Error(_('That image could not be read.'));
+      file = new File([pic.bytes], file.name, { type: pic.mime });
+    }
     if (file.type === 'image/gif' || (file.size < 300 * 1024 && /^image\/(png|jpeg)$/.test(file.type))) return readAsDataURL(file);
     const url = URL.createObjectURL(file);
     try {
@@ -3480,6 +3486,7 @@
   // handles: the files on disk, where the browser gives them (see Save)
   async function openFiles(files, handles = []) {
     let last = null;
+    let picturesLeftOut = 0; // pictures in Word files in a format Noteshack cannot show
     for (const [i, file] of files.entries()) {
       try {
         const name = file.name.replace(/\.[^.]+$/, '');
@@ -3495,6 +3502,7 @@
         let opened = {};
         if (ext === 'docx') {
           const word = await NpDocx.import(await file.arrayBuffer());
+          picturesLeftOut += word.picturesLeftOut || 0;
           html = NpSanitize.html(word.html);
           opened = { settings: word.settings };
         }
@@ -3512,7 +3520,12 @@
         await openFailed(file.name, e);
       }
     }
-    if (last) { if (last.type !== 'pdf') placeCaretAtStart(); toast(files.length > 1 ? _('Files opened as new documents') : _('Opened as a new document')); updateSaveUi(); }
+    if (last) {
+      if (last.type !== 'pdf') placeCaretAtStart();
+      toast([files.length > 1 ? _('Files opened as new documents') : _('Opened as a new document'),
+        picturesLeftOut ? _n(picturesLeftOut, '{n} picture in a format Noteshack can’t show was left out.', '{n} pictures in a format Noteshack can’t show were left out.') : ''].filter(Boolean).join(' '), picturesLeftOut ? 8000 : undefined);
+      updateSaveUi();
+    }
   }
 
   // A file that would not open: said plainly, with the technical detail

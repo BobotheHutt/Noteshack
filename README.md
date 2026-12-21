@@ -146,6 +146,7 @@ with their license texts:
   English, Spanish, French, German, Portuguese and Italian data, Apache License 2.0
 - [opentype.js](https://opentype.js.org), MIT License
 - [UTIF.js](https://github.com/photopea/UTIF.js) (Photopea), MIT License, with [pako](https://github.com/nodeca/pako), MIT License
+- [rtf.js](https://github.com/tbluemel/rtf.js)'s EMFJS and WMFJS (Thomas Bluemel), MIT License: draw EMF and WMF pictures in Word files
 - [Hunspell](https://hunspell.github.io) (as hunspell-wasm), MPL 1.1, with Hunspell dictionaries from [wooorm/dictionaries](https://github.com/wooorm/dictionaries), each under its own license (see `vendor/dictionaries`)
 - [franc](https://github.com/wooorm/franc), MIT License
 - [Bergamot translator](https://github.com/browsermt/bergamot-translator) (Firefox's translation engine), Mozilla Public License 2.0, with [Mozilla's translation models](https://github.com/mozilla/translations), Mozilla Public License 2.0 (served from `files.noteshack.org`, not stored in this repository; `tools/translation-models.py` puts them there)
