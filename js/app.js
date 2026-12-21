@@ -2281,7 +2281,7 @@
       if (text) { text.id = text.id || id + '-text'; d.setAttribute('aria-describedby', text.id); }
       // a body long enough to scroll can be scrolled from the keyboard
       const scrollable = () => {
-        if (main.scrollHeight > main.clientHeight + 1) { main.tabIndex = 0; main.setAttribute('role', 'region'); main.setAttribute('aria-labelledby', id + '-title'); }
+        if (main.scrollHeight > main.clientHeight) { main.tabIndex = 0; main.setAttribute('role', 'region'); main.setAttribute('aria-labelledby', id + '-title'); }
         else { main.removeAttribute('tabindex'); main.removeAttribute('role'); main.removeAttribute('aria-labelledby'); }
       };
       const sized = new ResizeObserver(scrollable);
@@ -2309,6 +2309,7 @@
       });
       d.showModal();
       if (onOpen) onOpen(d, main);
+      scrollable();
       sized.observe(main);
       for (const c of main.children) sized.observe(c);
       changed.observe(main, { childList: true, subtree: true, characterData: true });
