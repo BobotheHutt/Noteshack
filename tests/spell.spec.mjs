@@ -61,3 +61,39 @@ test('shift + right-click keeps the browser menu; spell check off clears the und
   await p.evaluate(() => { const b = document.querySelector('[data-action="spellcheck"]'); if (b) b.click(); });
   await expect.poll(() => flagged(p)).toEqual([]);
 });
+
+test('the person’s own words are kept when the spell checker stops and starts again', async ({ app: p }) => {
+  // the workers the page makes, so one can be stopped as a crash would
+  await p.addInitScript(() => {
+    const W = window.Worker;
+    window.__workers = [];
+    window.Worker = class extends W { constructor(...a) { super(...a); window.__workers.push(this); } };
+    localStorage.setItem('np.dict.en', JSON.stringify(['Zorblax']));
+  });
+  await p.reload(); await p.waitForSelector('body.ready');
+  const crash = () => p.evaluate(() => window.__workers.filter((w) => w.onerror).pop().dispatchEvent(new ErrorEvent('error')));
+  expect(await p.evaluate(() => NpSpell.check('en', ['Hello', 'Wibbleton']))).toEqual(['Wibbleton']);
+  await crash();
+  // a word kept in this browser, first checked by the new engine
+  expect(await p.evaluate(() => NpSpell.check('en', ['Zorblax', 'Flumpet']))).toEqual(['Flumpet']);
+  // a word added while the browser could not keep it: still known after another stop
+  await p.evaluate(async () => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) { if (k.startsWith('np.dict.')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); };
+    await NpSpell.learn('en', 'Quibbleton');
+    Storage.prototype.setItem = set;
+  });
+  await crash();
+  expect(await p.evaluate(() => NpSpell.suggest('en', 'Quibbletonn'))).toContain('Quibbleton');
+  // a request waiting when the engine stopped is asked again, not lost
+  expect(await p.evaluate(() => { const q = NpSpell.check('en', ['Grommish', 'Zorblax']); window.__workers.filter((w) => w.onerror).pop().dispatchEvent(new ErrorEvent('error')); return q; })).toEqual(['Grommish']);
+});
+
+test('a damaged list of the person’s own words is repaired, not a stop to spell checking', async ({ app: p }) => {
+  await p.evaluate(() => localStorage.setItem('np.dict.en', JSON.stringify(['Zorblax', 7, 'two words', 'Zorblax', null, 'x'.repeat(200)])));
+  expect(await p.evaluate(() => NpSpell.check('en', ['Zorblax', 'Flumpet']))).toEqual(['Flumpet']);
+  expect(await p.evaluate(() => JSON.parse(localStorage.getItem('np.dict.en')))).toEqual(['Zorblax']);
+  await p.evaluate(() => localStorage.setItem('np.dict.en', '{not json'));
+  await p.evaluate(() => NpSpell.learn('en', 'Flumpet'));
+  expect(await p.evaluate(() => JSON.parse(localStorage.getItem('np.dict.en')))).toEqual(['Flumpet']);
+});

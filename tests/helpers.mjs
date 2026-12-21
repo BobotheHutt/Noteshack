@@ -115,6 +115,10 @@ export const test = base.extend({
       }
       const st = JSON.parse(localStorage.getItem('np.settings') || 'null');
       if (st && !NpRecords.same(NpRecords.appSettings(st), st)) out.push('app settings');
+      for (const k of Object.keys(localStorage).filter((k) => k.startsWith('np.dict.'))) {
+        const words = JSON.parse(localStorage.getItem(k));
+        if (!NpRecords.same(NpRecords.ownWords(words), words)) out.push('own words ' + k);
+      }
       return out;
     }).catch(() => []);
     expect(repaired, 'records the app stored that its own checks had to repair').toEqual([]);

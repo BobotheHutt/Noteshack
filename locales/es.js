@@ -669,6 +669,7 @@ NpI18n.add({
   "Remove": "Quitar",
   "Removed. They download again when needed.": "Quitados. Se volverán a descargar cuando hagan falta.",
   "Your documents are kept. Translation models and fonts download again the first time they are needed.": "Tus documentos no se tocan. Los modelos de traducción y las fuentes se vuelven a descargar la primera vez que hagan falta.",
+  "Close other Noteshack tabs to finish updating.": "Cierra las demás pestañas de Noteshack para terminar de actualizar.",
   "A new version of Noteshack is ready.": "Hay una versión nueva de Noteshack.",
   "Reload": "Recargar",
   "Check for updates": "Buscar actualizaciones",

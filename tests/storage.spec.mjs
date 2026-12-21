@@ -114,6 +114,17 @@ test('a reminder to back up, once work not backed up is three days old', async (
   expect(dl.suggestedFilename()).toMatch(/^noteshack-backup-/);
   await expect(note).toHaveCount(0);
   expect(await p.evaluate(() => localStorage.getItem('np.backup.since'))).toBeNull();
+  // Later pressed just before a backup does not hold back the next reminder:
+  // new work three days old is offered a backup again
+  await p.evaluate(() => { localStorage.setItem('np.backup.since', String(Date.now() - 5 * 86400000)); localStorage.setItem('np.backup.laters', '1'); });
+  await p.reload(); await p.waitForSelector('body.ready');
+  await note.getByRole('button', { name: 'Later' }).click();
+  await p.evaluate(() => document.querySelector('[data-action="backup"]').click());
+  await expect(p.locator('#toast')).toContainText('Backup downloaded');
+  expect(await p.evaluate(() => [localStorage.getItem('np.backup.later'), localStorage.getItem('np.backup.laters')])).toEqual([null, null]);
+  await p.evaluate(() => localStorage.setItem('np.backup.since', String(Date.now() - 4 * 86400000)));
+  await p.reload(); await p.waitForSelector('body.ready');
+  await expect(note).toHaveCount(1);
 });
 
 test('backup reminders: Later waits longer each time; they can be turned off, and on again', async ({ app: p }) => {

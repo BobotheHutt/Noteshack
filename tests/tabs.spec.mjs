@@ -159,3 +159,76 @@ test('a PDF in a tab with nothing unsaved goes on from the latest', async ({ app
   await expect.poll(async () => (await stored(a, id)).rotate).toBe(180);
   expect(errors).toEqual([]);
 });
+
+// Storage itself between tabs: a newer Noteshack upgrading the database, a
+// connection the browser drops, and an old tab holding on to it.
+
+test('a newer Noteshack upgrading storage in another tab: this one keeps saving, and offers the new version', async ({ app: a }) => {
+  await a.click('#editor');
+  await a.keyboard.type('Before');
+  await saved(a);
+  const id = await openId(a);
+  // as a newer release would: a higher version, a store added
+  await a.evaluate(() => new Promise((resolve, reject) => {
+    const q = indexedDB.open('notepad-online', 3);
+    q.onupgradeneeded = () => q.result.createObjectStore('extra');
+    q.onsuccess = () => { q.result.close(); resolve(); };
+    q.onerror = () => reject(q.error);
+  }));
+  await expect(a.locator('.update-note')).toContainText('A new version of Noteshack is ready.');
+  await a.click('#editor');
+  await a.keyboard.press('Control+End');
+  await a.keyboard.type(' and after');
+  await saved(a);
+  expect((await stored(a, id)).text).toBe('Before and after');
+  await expect(dialog(a)).toHaveCount(0);
+});
+
+test('storage the browser lets go of is opened again, and the save goes through', async ({ page: a }) => {
+  // the page's own connections, to close one as the browser would
+  await a.addInitScript(() => {
+    const open = IDBFactory.prototype.open;
+    window.__dbs = [];
+    IDBFactory.prototype.open = function (...args) {
+      const q = open.apply(this, args);
+      q.addEventListener('success', () => window.__dbs.push(q.result));
+      return q;
+    };
+    window.showSaveFilePicker = undefined;
+  });
+  await a.goto('/');
+  await a.waitForSelector('body.ready');
+  await a.click('#editor');
+  await a.keyboard.type('Kept');
+  await saved(a);
+  const id = await openId(a);
+  // closed under it (Safari's "connection lost"), with and without being told
+  for (const told of [false, true]) {
+    await a.evaluate((told) => { const d = window.__dbs[window.__dbs.length - 1]; d.close(); if (told) d.dispatchEvent(new Event('close')); }, told);
+    await a.click('#editor');
+    await a.keyboard.press('Control+End');
+    await a.keyboard.type(told ? ' twice' : ' once');
+    await saved(a);
+  }
+  expect((await stored(a, id)).text).toBe('Kept once twice');
+  await expect(dialog(a)).toHaveCount(0);
+});
+
+test('an old tab holding storage: the new one waits, says so, and never falls back to memory', async ({ app: a, context }) => {
+  // a connection that does not let go when asked, as a frozen tab's
+  await a.evaluate(() => new Promise((r) => { const q = indexedDB.open('notepad-online'); q.onsuccess = () => { window.__held = q.result; r(); }; }));
+  const b = await context.newPage();
+  // the new tab is a newer release: it asks for a higher version
+  await b.addInitScript(() => {
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (name, v) { return v === 2 ? open.call(this, name, 3) : open.apply(this, arguments); };
+  });
+  await b.goto('/');
+  await expect(b.locator('.store-note')).toContainText('Close other Noteshack tabs to finish updating.');
+  await expect(b.locator('body.ready')).toHaveCount(0);
+  await a.evaluate(() => window.__held.close());
+  await b.waitForSelector('body.ready');
+  await expect(b.locator('.store-note')).toHaveCount(0);
+  expect(await b.evaluate(() => NpStore.persistent)).toBe(true);
+  await expect(b.locator('#save-status')).toHaveText('Saved in Noteshack');
+});

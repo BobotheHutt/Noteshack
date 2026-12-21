@@ -184,6 +184,14 @@ not, it loads the latest when nothing here is unsaved (no question), and
 otherwise asks (Load the latest, Keep editing here). Edits in two tabs at
 once are otherwise last-save-wins, on purpose.
 
+**Storage's connection** (`use` in `js/store.js`, v79): every storage call
+goes through `use`, which waits while the database is opened again (another
+tab's newer release upgrading it, or the browser dropping it) and retries
+once a call that found it gone. An upgrade blocked by another tab waits with
+a note, never falling back to memory. A new storage call goes through `use`.
+The person's own spelling words (`np.dict.<lang>`) come in through
+`NpRecords.storedOwnWords`.
+
 Documents live only in the browser (IndexedDB). Safari users get a one-time
 note on adding Noteshack to the Dock or Home Screen (Safari may clear a
 site's data after 7 days without a visit). Everyone gets a note at the
@@ -237,7 +245,7 @@ out in the browser, nothing sent:
 
 0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69), #4 (v70),
    #2 (v71), #6 (v72), #1 (v73), #7 (v74), #8 (v75), #9 and #10 (v76),
-   #11 (v77), #12 (v78) are done. Next, one at a time with the owner agreeing each plan: 13, then
+   #11 (v77), #12 (v78), #13 (v79) are done. Next, one at a time with the owner agreeing each plan:
    the improvements. Found along the way, not yet planned: editing a table
    with cells spanning rows (insert/delete row or column work by cell, not
    by grid), and an opened right-to-left Word file's indents shown on the

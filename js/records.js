@@ -153,6 +153,22 @@ const NpRecords = (() => {
     try { return pdfStyle(JSON.parse(localStorage.getItem('np.pdfStyle') || '{}')); } catch (e) { return pdfStyle({}); }
   }
 
+  // the person's own words for spell checking in one language: words only
+  // (no spaces, at most 100 characters), each once, at most 10,000
+  function ownWords(v) {
+    const list = Array.isArray(v) ? v : [];
+    return [...new Set(list.filter((w) => isStr(w, 100) && /^\S+$/.test(w)))].slice(0, 10000);
+  }
+  // as the browser keeps them; a damaged list is kept repaired
+  function storedOwnWords(lang) {
+    const key = 'np.dict.' + lang;
+    let raw = null, v = [];
+    try { raw = localStorage.getItem(key); v = JSON.parse(raw || '[]'); } catch (e) { v = []; }
+    const list = ownWords(v);
+    if (raw != null && JSON.stringify(list) !== raw) { try { localStorage.setItem(key, JSON.stringify(list)); } catch (e) { /* this time only */ } }
+    return list;
+  }
+
   /* ----- documents ----- */
 
   // what every document has
@@ -394,5 +410,5 @@ const NpRecords = (() => {
     Object.assign(target, checked);
   }
 
-  return { same, adopt, pageSettings, appSettings, pdfStyle, storedPdfStyle, textDoc, pdfDoc, isId, isColor, isFontId, FONTS, PAPERS, MARGINS, DOC_DEFAULTS, WIDTHS, FAMILIES };
+  return { same, adopt, pageSettings, appSettings, pdfStyle, storedPdfStyle, ownWords, storedOwnWords, textDoc, pdfDoc, isId, isColor, isFontId, FONTS, PAPERS, MARGINS, DOC_DEFAULTS, WIDTHS, FAMILIES };
 })();

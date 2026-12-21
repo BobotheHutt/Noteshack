@@ -23,7 +23,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.21-78';
+  const APP_VERSION = '2026.12.21-79';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -2682,7 +2682,11 @@
     if (updateShown || !navigator.onLine) return;
     let newest;
     try { newest = await newestRelease(); } catch (e) { return; }
-    if (newest <= RELEASE || updateShown) return;
+    if (newest <= RELEASE) return;
+    showUpdate();
+  }
+  function showUpdate() {
+    if (updateShown) return;
     updateShown = true;
     const note = el('div', { class: 'update-note', role: 'status' },
       el('span', {}, _('A new version of Noteshack is ready.')),
@@ -3613,7 +3617,9 @@
     const stamp = new Date().toISOString().slice(0, 10);
     download(new Blob(parts, { type: 'application/json' }), 'noteshack-backup-' + stamp + '.json');
     toast(_n(n, 'Backup downloaded ({n} document)', 'Backup downloaded ({n} documents)'));
+    // backed up: the reminder starts afresh (three days from the next change)
     setNum(BACKUP_SINCE, 0);
+    setNum(BACKUP_LATER, 0);
     setNum(BACKUP_LATERS, 0);
     const note = document.querySelector('.backup-note');
     if (note) note.remove();
@@ -4002,6 +4008,16 @@
     applyMarks();
     setSidebar(settings.sidebar && !matchMedia('(max-width: 899px)').matches, true);
 
+    // storage's own news: a newer Noteshack in another tab upgraded it (this
+    // tab carries on, and offers the new version), or is waiting for this
+    // one's older connection, or this one waits for another tab's
+    window.addEventListener('np-store', (e) => {
+      const blocked = document.querySelector('.store-note');
+      if (e.detail === 'newer') showUpdate();
+      else if (e.detail === 'blocked' && !blocked) {
+        noteStack().append(el('div', { class: 'update-note store-note', role: 'status' }, el('span', {}, _('Close other Noteshack tabs to finish updating.'))));
+      } else if (e.detail === 'open' && blocked) blocked.remove();
+    });
     const ok = await NpStore.open();
     if (!ok) {
       $('#storage-note').textContent = _('Not saving — storage blocked');

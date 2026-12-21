@@ -13,7 +13,8 @@
   const DB_NAME = 'notepad-online';
   const KEEP_VERSIONS = 40;
 
-  let db = null;
+  let db = null; // the open database; null in memory mode
+  let reopening = null; // while the connection is opened again (see lost)
   const mem = { docs: new Map(), versions: [], seq: 1 };
 
   function req(r) {
@@ -31,29 +32,74 @@
     });
   }
 
+  // the stores this code needs; every upgrade only ever adds
+  const STORES = ['docs', 'sources', 'versions'];
+  function makeStores(d) {
+    if (!d.objectStoreNames.contains('sources')) d.createObjectStore('sources');
+    if (!d.objectStoreNames.contains('docs')) d.createObjectStore('docs', { keyPath: 'id' });
+    if (!d.objectStoreNames.contains('versions')) {
+      const v = d.createObjectStore('versions', { keyPath: 'vid', autoIncrement: true });
+      v.createIndex('docId', 'docId');
+    }
+  }
+
+  // Opens the database: at this code's version the first time, at whatever
+  // version it now has when opened again (a newer Noteshack in another tab
+  // may have upgraded it). While other tabs hold an older connection open,
+  // it waits for them (never falling back to memory), and says so.
+  function connect(version) {
+    return new Promise((resolve, reject) => {
+      const r = version ? indexedDB.open(DB_NAME, version) : indexedDB.open(DB_NAME);
+      r.onupgradeneeded = () => makeStores(r.result);
+      r.onsuccess = () => {
+        window.dispatchEvent(new CustomEvent('np-store', { detail: 'open' }));
+        const d = r.result;
+        if (!STORES.every((s) => d.objectStoreNames.contains(s))) { d.close(); reject(new Error('Storage is missing a part')); return; }
+        // a newer Noteshack upgrading it (in another tab): let go, then open again
+        d.onversionchange = () => { d.close(); lost(d, 'newer'); };
+        // the browser closed it (Safari can lose its storage connection)
+        d.onclose = () => lost(d, 'closed');
+        resolve(d);
+      };
+      r.onerror = () => reject(r.error);
+      r.onblocked = () => window.dispatchEvent(new CustomEvent('np-store', { detail: 'blocked' }));
+    });
+  }
+
   async function open() {
     if (!('indexedDB' in window)) return false;
     try {
-      db = await new Promise((resolve, reject) => {
-        const r = indexedDB.open(DB_NAME, 2);
-        r.onupgradeneeded = () => {
-          const d = r.result;
-          if (!d.objectStoreNames.contains('sources')) d.createObjectStore('sources');
-          if (!d.objectStoreNames.contains('docs')) d.createObjectStore('docs', { keyPath: 'id' });
-          if (!d.objectStoreNames.contains('versions')) {
-            const v = d.createObjectStore('versions', { keyPath: 'vid', autoIncrement: true });
-            v.createIndex('docId', 'docId');
-          }
-        };
-        r.onsuccess = () => resolve(r.result);
-        r.onerror = () => reject(r.error);
-        r.onblocked = () => reject(new Error('blocked'));
-      });
-      db.onversionchange = () => db.close();
+      db = await connect(2);
       return true;
     } catch (e) {
       db = null;
       return false;
+    }
+  }
+
+  // The connection went: open it again, and have everything that asks for
+  // storage meanwhile wait for it.
+  function lost(d, why) {
+    if (db !== d || reopening) return;
+    if (why === 'newer') window.dispatchEvent(new CustomEvent('np-store', { detail: 'newer' }));
+    reopening = connect().then((n) => { db = n; }, () => { /* each use fails, and says so */ })
+      .finally(() => { reopening = null; });
+  }
+
+  // A storage call: run against the database, waiting while it is opened
+  // again; one that finds its connection gone opens it again and tries once more.
+  const isGone = (e) => e && (e.name === 'InvalidStateError' || (e.name === 'UnknownError' && /connection|lost|closed/i.test(e.message || '')));
+  async function use(work) {
+    if (reopening) await reopening;
+    const d = db;
+    try {
+      return await work(d);
+    } catch (e) {
+      if (!isGone(e)) throw e;
+      lost(d, 'closed');
+      if (reopening) await reopening;
+      if (db === d) throw e;
+      return work(db);
     }
   }
 
@@ -63,12 +109,12 @@
 
   async function allDocs() {
     if (!db) return Array.from(mem.docs.values()).map((d) => Object.assign({}, d));
-    return req(db.transaction('docs').objectStore('docs').getAll());
+    return use((db) => req(db.transaction('docs').objectStore('docs').getAll()));
   }
 
   async function getDoc(id) {
     if (!db) return mem.docs.has(id) ? Object.assign({}, mem.docs.get(id)) : null;
-    return (await req(db.transaction('docs').objectStore('docs').get(id))) || null;
+    return (await use((db) => req(db.transaction('docs').objectStore('docs').get(id)))) || null;
   }
 
   // A PDF's original file. A record saved before sources had a store of
@@ -76,7 +122,7 @@
   async function getSources(doc) {
     if (doc.sources) return doc.sources;
     if (!db) return null;
-    const src = (await req(db.transaction('sources').objectStore('sources').get(doc.id))) || null;
+    const src = (await use((db) => req(db.transaction('sources').objectStore('sources').get(doc.id)))) || null;
     if (src) written.set(doc.id, { src, n: src.length });
     return src;
   }
@@ -86,14 +132,16 @@
     const src = doc.sources;
     const w = written.get(doc.id);
     const fresh = src && !(w && w.src === src && w.n === src.length);
-    const tx = db.transaction(fresh ? ['docs', 'sources'] : 'docs', 'readwrite');
-    if (src) {
-      const rec = Object.assign({}, doc);
-      delete rec.sources;
-      tx.objectStore('docs').put(rec);
-      if (fresh) tx.objectStore('sources').put(src, doc.id);
-    } else tx.objectStore('docs').put(doc);
-    await done(tx);
+    await use((db) => {
+      const tx = db.transaction(fresh ? ['docs', 'sources'] : 'docs', 'readwrite');
+      if (src) {
+        const rec = Object.assign({}, doc);
+        delete rec.sources;
+        tx.objectStore('docs').put(rec);
+        if (fresh) tx.objectStore('sources').put(src, doc.id);
+      } else tx.objectStore('docs').put(doc);
+      return done(tx);
+    });
     if (fresh) written.set(doc.id, { src, n: src.length });
   }
 
@@ -103,16 +151,18 @@
       mem.versions = mem.versions.filter((v) => v.docId !== id);
       return;
     }
-    const tx = db.transaction(['docs', 'versions', 'sources'], 'readwrite');
-    tx.objectStore('docs').delete(id);
-    tx.objectStore('sources').delete(id);
+    await use((db) => {
+      const tx = db.transaction(['docs', 'versions', 'sources'], 'readwrite');
+      tx.objectStore('docs').delete(id);
+      tx.objectStore('sources').delete(id);
+      const idx = tx.objectStore('versions').index('docId');
+      idx.openKeyCursor(IDBKeyRange.only(id)).onsuccess = (e) => {
+        const c = e.target.result;
+        if (c) { tx.objectStore('versions').delete(c.primaryKey); c.continue(); }
+      };
+      return done(tx);
+    });
     written.delete(id);
-    const idx = tx.objectStore('versions').index('docId');
-    idx.openKeyCursor(IDBKeyRange.only(id)).onsuccess = (e) => {
-      const c = e.target.result;
-      if (c) { tx.objectStore('versions').delete(c.primaryKey); c.continue(); }
-    };
-    await done(tx);
   }
 
   async function addVersion(docId, html, title, reason) {
@@ -127,26 +177,28 @@
       }
       return;
     }
-    const tx = db.transaction('versions', 'readwrite');
-    const store = tx.objectStore('versions');
-    store.add(v);
-    const keys = await req(store.index('docId').getAllKeys(IDBKeyRange.only(docId)));
-    keys.sort((a, b) => a - b);
-    for (const k of keys.slice(0, Math.max(0, keys.length - KEEP_VERSIONS))) store.delete(k);
-    await done(tx);
+    await use(async (db) => {
+      const tx = db.transaction('versions', 'readwrite');
+      const store = tx.objectStore('versions');
+      store.add(Object.assign({}, v));
+      const keys = await req(store.index('docId').getAllKeys(IDBKeyRange.only(docId)));
+      keys.sort((a, b) => a - b);
+      for (const k of keys.slice(0, Math.max(0, keys.length - KEEP_VERSIONS))) store.delete(k);
+      await done(tx);
+    });
   }
 
   // Newest first, without the HTML (that can be large); fetch one with getVersion.
   async function listVersions(docId) {
     let list;
     if (!db) list = mem.versions.filter((v) => v.docId === docId);
-    else list = await req(db.transaction('versions').objectStore('versions').index('docId').getAll(IDBKeyRange.only(docId)));
+    else list = await use((db) => req(db.transaction('versions').objectStore('versions').index('docId').getAll(IDBKeyRange.only(docId))));
     return list.map((v) => ({ vid: v.vid, time: v.time, title: v.title, reason: v.reason, size: v.html.length })).sort((a, b) => b.time - a.time);
   }
 
   async function getVersion(vid) {
     if (!db) return mem.versions.find((v) => v.vid === vid) || null;
-    return (await req(db.transaction('versions').objectStore('versions').get(vid))) || null;
+    return (await use((db) => req(db.transaction('versions').objectStore('versions').get(vid)))) || null;
   }
 
   window.NpStore = {
