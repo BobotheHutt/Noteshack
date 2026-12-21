@@ -1,11 +1,11 @@
 // Noteshack's online translator (worker/index.js), run here with a stand-in
 // for Workers AI: who it answers, what it takes, what it says back.
 import { test, expect } from '@playwright/test';
-import worker, { Budget, DAY, tokens, groups, estimate } from '../worker/index.js';
+import worker, { Budget, DAY, SHARE, tokens, groups, estimate, visitorOf } from '../worker/index.js';
 
 const ORIGIN = 'https://noteshack.org';
-const ask = (body, { origin = ORIGIN, method = 'POST', path = '/translate' } = {}, env) => worker.fetch(new Request('https://api.noteshack.org' + path, {
-  method, headers: Object.assign({ 'content-type': 'application/json' }, origin ? { origin } : {}), body: method === 'POST' ? JSON.stringify(body) : undefined
+const ask = (body, { origin = ORIGIN, method = 'POST', path = '/translate', ip = '203.0.113.7' } = {}, env) => worker.fetch(new Request('https://api.noteshack.org' + path, {
+  method, headers: Object.assign({ 'content-type': 'application/json', 'cf-connecting-ip': ip }, origin ? { origin } : {}), body: method === 'POST' ? JSON.stringify(body) : undefined
 }), env);
 const ai = (fn) => ({ AI: { run: async (model, q) => fn(model, q) } });
 // Gemma answers like OpenAI's chat API, with the JSON asked for; M2M-100
@@ -58,9 +58,16 @@ test('says when the day’s allowance or a visitor’s limit is reached', async 
 // the real Budget, with its storage kept in memory: what Cloudflare runs
 const budget = () => {
   const kept = new Map();
-  const b = new Budget({ storage: { get: async (k) => kept.get(k), put: async (k, v) => { kept.set(k, v); } } });
+  const alarms = [];
+  const storage = {
+    get: async (k) => kept.get(k), put: async (k, v) => { kept.set(k, v); },
+    delete: async (k) => { for (const x of [].concat(k)) kept.delete(x); },
+    list: async ({ prefix }) => new Map([...kept].filter(([k]) => k.startsWith(prefix))),
+    setAlarm: async (t) => { alarms.push(t); }
+  };
+  const b = new Budget({ storage });
   const stub = { fetch: (url, init) => b.fetch(new Request(url, init)) };
-  return { kept, BUDGET: { idFromName: (n) => n, get: (id) => { expect(id).toBe('translate'); return stub; } } };
+  return { kept, alarms, b, BUDGET: { idFromName: (n) => n, get: (id) => { expect(id).toBe('translate'); return stub; } } };
 };
 
 test('Gemma translates a few paragraphs at a time, tags kept; M2M-100 stands in, as plain text', async () => {
@@ -157,4 +164,55 @@ test('a problem report is filed on GitHub, shown as written; a bot’s is droppe
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test('each visitor has a cent of the day, kept under a code that is gone at midnight', async () => {
+  expect(SHARE).toBe(10000);
+  // a visitor: an IPv4 address, or an IPv6 address's /64
+  expect(visitorOf('203.0.113.7')).toBe('203.0.113.7');
+  expect(visitorOf('::ffff:203.0.113.7')).toBe('203.0.113.7');
+  expect(visitorOf('2001:db8:abcd:12:1:2:3:4')).toBe('2001:db8:abcd:12::/64');
+  expect(visitorOf('2001:db8:abcd:12::99')).toBe('2001:db8:abcd:12::/64');
+  expect(visitorOf('2001:DB8::1')).toBe('2001:db8:0:0::/64');
+
+  const { kept, alarms, b, BUDGET } = budget();
+  const env = Object.assign({ BUDGET }, good);
+  const body = { from: 'en', to: 'sv', texts: ['Hello there.'] };
+  const one = '2001:db8:abcd:12::1';
+  // Gemma says 100 tokens in, 20 out: 16 millionths a request
+  for (let i = 0; i < 3; i++) expect((await ask(body, { ip: one }, env)).status).toBe(200);
+  const codes = () => [...kept.keys()].filter((k) => k.startsWith('v:'));
+  expect(codes()).toHaveLength(1);
+  const code = codes()[0];
+  expect(kept.get(code).used).toBe(3 * 16);
+  // no address is kept, only the code
+  expect(JSON.stringify([...kept])).not.toContain('2001');
+  expect(code).toMatch(/^v:[0-9a-f]{32}$/);
+  expect(alarms).toHaveLength(1);
+  expect(alarms[0]).toBeGreaterThan(Date.now());
+  expect(new Date(alarms[0]).toISOString()).toMatch(/T00:00:00.000Z$/);
+
+  // the share nearly used: this visitor is turned away, and nothing is counted
+  kept.set(code, { day: kept.get(code).day, used: SHARE - 10 });
+  const spent = kept.get('spent').used;
+  const r = await ask(body, { ip: '2001:db8:abcd:12:ffff::2' }, env); // the same /64
+  expect(r.status).toBe(429);
+  expect(await r.json()).toEqual({ error: 'share' });
+  expect(kept.get(code).used).toBe(SHARE - 10);
+  expect(kept.get('spent').used).toBe(spent);
+  // someone else still translates
+  expect((await ask(body, { ip: '198.51.100.4' }, env)).status).toBe(200);
+  expect(codes()).toHaveLength(2);
+  // the day's limit comes first
+  kept.set('spent', { day: kept.get('spent').day, used: DAY });
+  expect(await (await ask(body, { ip: one }, env)).json()).toEqual({ error: 'limit' });
+
+  // midnight: every visitor and the key are deleted
+  await b.alarm();
+  expect(codes()).toHaveLength(0);
+  expect(kept.has('salt')).toBe(false);
+  kept.set('spent', { day: '2000-01-01', used: 0 });
+  expect((await ask(body, { ip: one }, env)).status).toBe(200);
+  expect(kept.get(codes()[0]).used).toBe(16);
+  expect(codes()[0]).not.toBe(code);
 });

@@ -313,17 +313,22 @@ test('the online translator waits while it is busy, and carries on', async ({ ap
   errors.splice(0, errors.length, ...errors.filter((e) => !/429/.test(e)));
 });
 
-test('the online translator says when it has reached its limit', async ({ app: p, errors }) => {
-  await p.route('https://api.noteshack.org/translate', (route) => route.fulfill({ status: 429, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'content-type': 'application/json' }, body: '{"error":"limit"}' }));
+for (const [error, says] of [['limit', 'reached today’s limit'], ['share', 'used today’s share']]) test(`the online translator says when it has reached its ${error}`, async ({ app: p, errors }) => {
+  let asked = 0;
+  await p.route('https://api.noteshack.org/translate', (route) => { asked++; return route.fulfill({ status: 429, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'content-type': 'application/json' }, body: JSON.stringify({ error }) }); });
   await openHtml(p, 'Busy.html', '<p>Good morning to everyone.</p>');
   await p.click('.menu-btn:has-text("Tools")');
   await p.click('[data-action="translate"]');
   const dlg = p.locator('dialog[open]');
+  // the note says how much there is
+  await expect(dlg).toContainText('Up to about 10,000 words a day (fewer in some languages).');
   await dlg.getByRole('radio', { name: /^Welsh/ }).check();
   await dlg.locator('input[name="tr-engine"][value="online"]').check();
   await dlg.getByRole('button', { name: 'Translate' }).click();
-  await expect(p.locator('#toast')).toContainText('reached today’s limit');
+  await expect(p.locator('#toast')).toContainText(says);
   await expect(p.locator('.doc-item')).toHaveCount(1);
+  // not tried again
+  expect(asked).toBe(1);
   // the refusal this test made
   errors.splice(0, errors.length, ...errors.filter((e) => !/429/.test(e)));
 });

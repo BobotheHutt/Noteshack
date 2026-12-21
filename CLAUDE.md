@@ -10,7 +10,7 @@ privacy promises, the file list and the credits; read the part you need.
 |---|---|
 | The site | GitHub Pages from `main` (repo BobotheHutt/Noteshack), behind Cloudflare. **A push to `main` is live.** |
 | Translation models, Noto fonts | Cloudflare R2 bucket `noteshack-files`, served at `files.noteshack.org`. Uploaded by `tools/translation-models.py`, `tools/noto-fonts.py`. |
-| Online translator, problem reports | Cloudflare Worker `noteshack-api` at `api.noteshack.org` (`worker/index.js`). Deployed by `.github/workflows/worker.yml` on a push to `main` that touches `worker/`, then checked live. Translates with Google's Gemma 4 (`@cf/google/gemma-4-26b-a4b-it`, Apache 2.0), M2M-100 standing in as plain text when it fails. Translating stops for the day (until midnight UTC) at **$1** of Workers AI, counted in millionths of a dollar from the models' own token counts in the Durable Object `Budget`: the account is on Workers Paid, so past the free allowance it is billed, not stopped. |
+| Online translator, problem reports | Cloudflare Worker `noteshack-api` at `api.noteshack.org` (`worker/index.js`). Deployed by `.github/workflows/worker.yml` on a push to `main` that touches `worker/`, then checked live. Translates with Google's Gemma 4 (`@cf/google/gemma-4-26b-a4b-it`, Apache 2.0), M2M-100 standing in as plain text when it fails. Translating stops for the day (until midnight UTC) at **$1** of Workers AI, counted in millionths of a dollar from the models' own token counts in the Durable Object `Budget`, and for each visitor (IPv4 address or IPv6 /64) at **1 cent** (v72: kept as a hash with a daily key, deleted at midnight UTC; the app calls it "about 10,000 words a day (fewer in some languages)", not money, on purpose): the account is on Workers Paid, so past the free allowance it is billed, not stopped. |
 | Cloudflare account | `c047d9e1fea222a9db788c3e9a79cc37`, on **Workers Paid** (shared with another project). |
 | Analytics | Cloudflare Web Analytics, added to the page by Cloudflare; allowed in the CSP. |
 
@@ -211,10 +211,10 @@ out in the browser, nothing sent:
 
 ## Open work
 
-0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69), #4 (v70)
-   and #2 (v71) are done. Next, one at a time with the owner agreeing each
-   plan: 6 (translation budget per visitor), 1 (two tabs on one document);
-   then 7–13 and the improvements. Tick them off there as they land.
+0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69), #4 (v70),
+   #2 (v71) and #6 (v72) are done. Next, one at a time with the owner
+   agreeing each plan: 1 (two tabs on one document); then 7–13 and the
+   improvements. Tick them off there as they land.
 1. Later, only if asked: translation with your own key (DeepL, Google…); a
    Buy Me a Coffee link.
 2. Reading a scan in WebKit once found no text (not seen again). A test

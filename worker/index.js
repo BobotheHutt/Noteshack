@@ -1,7 +1,9 @@
 /* Noteshack's online service: api.noteshack.org, a Cloudflare Worker.
    Answers only noteshack.org, with a limit for each visitor and a daily
-   spending cap on translating; nothing is kept or logged (the cap keeps only
-   a count of today's text, in the Durable Object Budget).
+   spending cap on translating. Nothing is logged, and no text is kept; the
+   cap keeps only today's spending, in the Durable Object Budget: for the
+   whole service, and for each visitor under a code made from their address
+   with a key that changes every day, all deleted at midnight UTC.
 
    POST /translate  { from, to, texts: [string] }  →  { texts: [string] }
      Used only when someone picks "Online" in Tools → Translate. The text is
@@ -17,8 +19,9 @@
      is thanked and dropped.
 
    Errors: { error: 'busy' } (429: too many requests from this visitor this
-   minute; try again shortly), { error: 'limit' } (429: today's budget is
-   spent, until midnight UTC), { error: 'bad' } (400), { error: 'failed' }
+   minute; try again shortly), { error: 'share' } (429: this visitor's share
+   of today's budget is spent, until midnight UTC), { error: 'limit' } (429:
+   today's budget is spent, until midnight UTC), { error: 'bad' } (400), { error: 'failed' }
    (502).
 
    Deployed by tools/worker.py, with the AI binding (AI), rate limits
@@ -44,6 +47,10 @@ const REPO = 'BobotheHutt/Noteshack';
 // M2M-100 $0.342 either way.
 const BUDGET_USD = 1;
 export const DAY = BUDGET_USD * 1e6;
+// Each visitor's share of it: a cent, about 10,000 words of English (fewer
+// in languages written with more bytes, as Chinese). The app says "about
+// 10,000 words a day".
+export const SHARE = 0.01 * 1e6;
 const PRICE = { in: 0.10, out: 0.30, fallback: 0.342 };
 // Tokens, before a model says how many it used, are estimated on the high
 // side: one for every 3 bytes of UTF-8 (about 4 letters of a European
@@ -52,22 +59,72 @@ const PRICE = { in: 0.10, out: 0.30, fallback: 0.342 };
 export const tokens = (text) => Math.ceil(new TextEncoder().encode(text).length / 3) + 4;
 const PROMPT_TOKENS = 300; // the instructions sent with each group
 
+// A visitor: an IPv4 address, or an IPv6 address's network (its first 64
+// bits: one home or phone has a whole network of them).
+export function visitorOf(ip) {
+  ip = String(ip || '').trim().toLowerCase();
+  const v4 = /(\d{1,3}(?:\.\d{1,3}){3})$/.exec(ip);
+  if (v4 && (!ip.includes(':') || ip.startsWith('::ffff:'))) return v4[1];
+  if (!ip.includes(':')) return ip || 'unknown';
+  const [a, b] = ip.split('::');
+  const head = a ? a.split(':') : [];
+  const tail = b ? b.split(':') : [];
+  const all = head.concat(Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), tail);
+  return all.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(':') + '::/64';
+}
+
+const nextMidnight = () => { const d = new Date(); d.setUTCHours(24, 0, 0, 0); return d.getTime(); };
+
 /* Today's spending, in millionths of a dollar: one for the whole service
-   (BUDGET, named 'translate'). POST { spent, force } adds it and answers
-   { ok: true }, or, unless forced, { ok: false } when it would pass the
-   day's budget and adds nothing. A Durable Object takes one request at a time, so the count
-   is exact. */
+   (BUDGET, named 'translate'), and each visitor's. POST { spent, force,
+   visitor } adds it to both and answers { ok: true }, or, unless forced,
+   { ok: false, why: 'limit' | 'share' } when it would pass the day's budget
+   or the visitor's share, and adds nothing. A visitor is kept as a code
+   made from it with a key that changes every day (never as an address),
+   and every visitor and the key are deleted at midnight UTC. A Durable
+   Object takes one request at a time, so the counts are exact. */
 export class Budget {
   constructor(ctx) { this.storage = ctx.storage; }
   async fetch(req) {
-    const { spent: n, force } = await req.json();
+    const { spent: n, force, visitor } = await req.json();
     const day = new Date().toISOString().slice(0, 10);
     const today = await this.storage.get('spent');
     const used = today && today.day === day ? today.used : 0;
-    if (!force && used + n > DAY) return Response.json({ ok: false });
+    let key = null;
+    let mine = 0;
+    if (visitor) {
+      key = 'v:' + (await this.code(day, String(visitor)));
+      const v = await this.storage.get(key);
+      mine = v && v.day === day ? v.used : 0;
+    }
+    if (!force && used + n > DAY) return Response.json({ ok: false, why: 'limit' });
+    if (!force && key && mine + n > SHARE) return Response.json({ ok: false, why: 'share' });
     await this.storage.put('spent', { day, used: used + n });
+    if (key) await this.storage.put(key, { day, used: Math.max(0, mine + n) });
     return Response.json({ ok: true });
   }
+  // the visitor as a code: SHA-256 of today's key and the visitor
+  async code(day, visitor) {
+    let salt = await this.storage.get('salt');
+    if (!salt || salt.day !== day) {
+      // a new day: yesterday's visitors and key go
+      await this.forget();
+      const k = new Uint8Array(32);
+      crypto.getRandomValues(k);
+      salt = { day, key: Array.from(k, (b) => b.toString(16).padStart(2, '0')).join('') };
+      await this.storage.put('salt', salt);
+      await this.storage.setAlarm(nextMidnight());
+    }
+    const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt.key + '|' + visitor));
+    return Array.from(new Uint8Array(h).slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  async forget() {
+    const keys = [...(await this.storage.list({ prefix: 'v:' })).keys()];
+    if (keys.length) await this.storage.delete(keys);
+    await this.storage.delete('salt');
+  }
+  // midnight UTC: every visitor's count and the key deleted
+  async alarm() { await this.forget(); }
 }
 
 /* ----- translating ----- */
@@ -153,10 +210,12 @@ export async function translate(ai, from, to, texts) {
   return { out, cost: Math.ceil(cost), by };
 }
 
-const spend = async (env, n, force = false) => {
-  if (!env.BUDGET) return true;
-  const r = await env.BUDGET.get(env.BUDGET.idFromName('translate')).fetch('https://budget/', { method: 'POST', body: JSON.stringify({ spent: n, force }) });
-  return (await r.json()).ok;
+// → null when held, or why not: 'limit' (the day's budget) or 'share' (the visitor's)
+const spend = async (env, n, visitor, force = false) => {
+  if (!env.BUDGET) return null;
+  const r = await env.BUDGET.get(env.BUDGET.idFromName('translate')).fetch('https://budget/', { method: 'POST', body: JSON.stringify({ spent: n, force, visitor }) });
+  const a = await r.json();
+  return a.ok ? null : a.why || 'limit';
 };
 
 function answer(body, status, origin) {
@@ -225,13 +284,15 @@ export default {
     // what it may cost is held against the day's budget first; the cost
     // as the models count it is put right after
     const held = estimate(texts);
+    const visitor = visitorOf(who);
     try {
-      if (held && !(await spend(env, held))) return answer({ error: 'limit' }, 429, origin);
+      const refused = held ? await spend(env, held, visitor) : null;
+      if (refused) return answer({ error: refused }, 429, origin);
     } catch (e) { return answer({ error: 'failed' }, 502, origin); }
 
     try {
       const { out, cost } = await translate(env.AI, from, to, texts);
-      if (cost !== held) await spend(env, cost - held, true).catch(() => {});
+      if (cost !== held) await spend(env, cost - held, visitor, true).catch(() => {});
       return answer({ texts: out }, 200, origin);
     } catch (e) {
       // Workers AI turning it away for its own limits

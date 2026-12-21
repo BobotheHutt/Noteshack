@@ -11,7 +11,8 @@
      more languages, but plain text, so formatting inside a paragraph is lost.
    And one online, only when chosen: Noteshack's own service on Cloudflare
    (worker/index.js, api.noteshack.org), Meta's M2M-100 model by Workers AI,
-   for 53 languages. The text is sent there and translated; nothing is kept.
+   for 53 languages. The text is sent there and translated; nothing is kept
+   (only how much each visitor has used today, under a code, until midnight UTC).
    Plain text, like the browser's.
 
    NpTranslate.ours(from, to)          Noteshack's engine can do it
@@ -363,7 +364,9 @@
     const f = m2m(from), t = m2m(to);
     const queue = []; // { text, resolve, reject }
     let timer = null, running = 0, closed = false;
-    const why = (status, body) => (status === 429
+    const why = (status, body) => (status === 429 && body && body.error === 'share'
+      ? _('You’ve used today’s share of the online translator. It starts again at midnight UTC; Noteshack’s own translator, on this computer, still works.')
+      : status === 429
       ? _('The online translator is busy, or has reached today’s limit. Try again later, or choose a translator on this computer.')
       : _('The online translator could not be reached ({status}).', { status }));
     async function send(batch) {
