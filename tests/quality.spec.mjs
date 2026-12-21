@@ -202,6 +202,10 @@ test.describe('the PDF tools offline', () => {
       const mm = window.matchMedia.bind(window);
       window.matchMedia = (q) => (/display-mode:\s*standalone/.test(q) ? { matches: true, media: q, addEventListener() {}, removeEventListener() {} } : mm(q));
     });
+    // reloaded once the offline cache has started: Firefox never takes over
+    // a page loaded while it was starting up (the files are kept all the
+    // same, but this test then goes offline from that page)
+    await p.evaluate(() => navigator.serviceWorker.ready);
     await p.reload(); await p.waitForSelector('body.ready');
     await kept(p);
     await openOffline(p, context, ['letter.pdf', 'scan-fax.pdf']);
