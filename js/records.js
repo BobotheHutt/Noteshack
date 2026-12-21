@@ -121,6 +121,8 @@ const NpRecords = (() => {
     }
     if (isObj(r.numbers) && NUMBER_PLACES.includes(r.numbers.at) && NUMBER_STYLES.includes(r.numbers.style)) out.numbers = { at: r.numbers.at, style: r.numbers.style };
     if (r.firstOff === true && (out.header || out.footer || out.numbers)) out.firstOff = true;
+    // space after each paragraph (points; none when not said)
+    if (isNum(r.spaceAfter, 0, 72) && r.spaceAfter > 0) out.spaceAfter = r.spaceAfter;
     // the paper turned on its side (upright when not said)
     if (r.orientation === 'landscape') out.orientation = 'landscape';
     return out;

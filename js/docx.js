@@ -102,6 +102,8 @@
       const margin = MARGIN[opts.margins] || MARGIN.normal;
       this.pgMar = Array.isArray(opts.marginsIn) && opts.marginsIn.length === 4 ? opts.marginsIn.map((v) => Math.round(v * 1440)) : [margin, margin, margin, margin];
       this.contentTw = pw - this.pgMar[1] - this.pgMar[3];
+      // the document's space after each paragraph (points), for paragraphs with none of their own
+      this.spaceAfter = Number.isFinite(+opts.spaceAfter) ? Math.max(0, +opts.spaceAfter) : 0;
       // a document in a language written right to left: its paragraphs, tables and page run that way
       this.rtl = RTL_LANG.test(opts.lang || '');
     }
@@ -303,11 +305,14 @@
       if (ctx.quote) pPr += '<w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="C9CED6"/></w:pBdr>';
       if (ctx.pre) pPr += '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/>';
       if (ctx.pre) pPr += '<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>';
-      else if (box && (box.marginTop || box.marginBottom || box.lineHeight)) {
-        const before = ptOf(box.marginTop);
-        const after = ptOf(box.marginBottom);
+      // a paragraph (not a list item, cell or heading) with no space after of
+      // its own has the document's
+      const docAfter = this.spaceAfter && ctx.box && ctx.box.tagName === 'P' && !(box && box.marginBottom) ? this.spaceAfter : null;
+      if (ctx.pre) { /* above */ } else if ((box && (box.marginTop || box.marginBottom || box.lineHeight)) || docAfter) {
+        const before = box ? ptOf(box.marginTop) : null;
+        const after = box && box.marginBottom ? ptOf(box.marginBottom) : docAfter;
         let line = '';
-        const lh = box.lineHeight;
+        const lh = box && box.lineHeight;
         if (/^[\d.]+$/.test(lh || '')) line = ' w:line="' + Math.round(parseFloat(lh) / 1.15 * 240) + '" w:lineRule="auto"';
         else if (ptOf(lh) != null) line = ' w:line="' + Math.round(ptOf(lh) * 20) + '" w:lineRule="exact"';
         pPr += '<w:spacing' + (before != null ? ' w:before="' + Math.round(before * 20) + '"' : '') + (after != null ? ' w:after="' + Math.round(after * 20) + '"' : '') + line + '/>';

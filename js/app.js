@@ -106,6 +106,8 @@
 
   const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 60, 72];
   const LINE_HEIGHTS = [1, 1.15, 1.5, 2];
+  // Page setup's space after each paragraph (points)
+  const SPACES_AFTER = [0, 6, 12];
   const PAPER = { letter: { w: '8.5in', h: '11in', css: 'letter', label: _('Letter (8.5 × 11 in)') }, a4: { w: '210mm', h: '297mm', css: 'A4', label: _('A4 (210 × 297 mm)') } };
   const MARGINS = { narrow: { css: '0.5in', label: _('Narrow (0.5 in)') }, normal: { css: '1in', label: _('Normal (1 in)') }, wide: { css: '1.5in', label: _('Wide (1.5 in)') } };
 
@@ -395,6 +397,8 @@
     if (NpPdf.active) NpPdf.close();
     setZoom(settings.zoom);
     editor.innerHTML = NpSanitize.html(doc.html || '');
+    ownSteps.undo.length = 0;
+    ownSteps.redo.length = 0;
     if (!editor.firstChild) editor.innerHTML = '<p><br></p>';
     if (settings.marks) scheduleMarks();
     dirty = false;
@@ -514,11 +518,12 @@
     if (!(await leaveCurrent())) return null;
     await dropBlankCurrent();
     const doc = newDocRecord(html, title);
-    // a file's header, footer, page numbers and orientation are its own:
-    // none from the defaults when it has none (it stands upright)
+    // a file's header, footer, page numbers, orientation and spacing are its
+    // own: none from the defaults when it has none (upright, its paragraphs'
+    // spacing their own)
     if (opts.settings) {
       const base = Object.assign({}, doc.settings);
-      for (const k of ['header', 'footer', 'numbers', 'firstOff', 'orientation']) delete base[k];
+      for (const k of ['header', 'footer', 'numbers', 'firstOff', 'orientation', 'spaceAfter']) delete base[k];
       doc.settings = NpRecords.pageSettings(Object.assign(base, opts.settings), settings.defaults);
     }
     const tmp = document.createElement('div');
@@ -1489,6 +1494,9 @@
   editor.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
     if (undoShortcut(e)) return;
+    // Undo and Redo keys reach the app's own steps even when the browser has
+    // none of its own (it then sends nothing before acting)
+    if (mod(e) && !e.altKey && (e.key.toLowerCase() === 'z' || (e.key.toLowerCase() === 'y' && !e.shiftKey)) && ownUndo(e.shiftKey || e.key.toLowerCase() === 'y')) { e.preventDefault(); return; }
     if (e.key === 'Enter' && !e.shiftKey) {
       if (mod(e)) { e.preventDefault(); insertPageBreak(); return; }
       if (handleEnter(e)) return;
@@ -2023,6 +2031,7 @@
     'delete': () => current && deleteDoc(current.id),
     cmd: (arg) => {
       if (pdfMode()) { if (arg === 'undo') NpPdf.undo(); if (arg === 'redo') NpPdf.redo(); return; }
+      if ((arg === 'undo' || arg === 'redo') && ownUndo(arg === 'redo')) return;
       exec(arg);
       if (arg === 'insertUnorderedList' || arg === 'insertOrderedList') {
         const ul = closestInEditor('ul.checklist');
@@ -2036,6 +2045,7 @@
     image: () => $('#file-image').click(),
     'image-url': imageUrlDialog,
     'table-menu': (arg, btn) => tablePicker(btn),
+    'spacing-menu': (arg, btn) => spacingMenu(btn),
     link: () => linkDialog(closestInEditor('a[href]')),
     checklist: toggleChecklist,
     'page-break': insertPageBreak,
@@ -2186,6 +2196,138 @@
     custom.addEventListener('change', () => { closePopover(); setColor(kind, custom.value); });
     wrap.append(reset, grid, el('label', { class: 'custom-color' }, custom, el('span', {}, _('Custom color…'))));
     openPopover(anchor, wrap, 'pop-color');
+  }
+
+  /* ----- steps of the app's own on the Undo list ----- */
+
+  // A paragraph's own spacing is set on it directly: the browser's own way
+  // of putting back changed paragraphs (insertHTML) merges or nests them in
+  // Chrome and Safari. So such a change is a step of the app's own: Undo
+  // takes it back, and Redo puts it back, while the document is as that step
+  // left it (any of the browser's steps since then undone first); otherwise
+  // the browser's own step goes. Blocks are found by their place, which an
+  // identical document keeps. Opening a document starts the list afresh.
+  const ownSteps = { undo: [], redo: [] };
+  const pathOf = (n) => { const p = []; for (; n !== editor; n = n.parentNode) p.unshift(Array.prototype.indexOf.call(n.parentNode.children, n)); return p; };
+  const atPath = (p) => p.reduce((n, i) => n && n.children[i], editor);
+  function ownStep(blocks, change) {
+    const step = { paths: blocks.map(pathOf), before: blocks.map((b) => b.getAttribute('style')), html0: editor.innerHTML };
+    for (const b of blocks) {
+      change(b.style);
+      if (!b.getAttribute('style')) b.removeAttribute('style');
+    }
+    step.after = blocks.map((b) => b.getAttribute('style'));
+    step.html1 = editor.innerHTML;
+    if (step.html1 === step.html0) return;
+    ownSteps.undo.push(step);
+    if (ownSteps.undo.length > 200) ownSteps.undo.shift();
+    ownSteps.redo.length = 0;
+    shortcutJustRan = false;
+    afterEdit();
+  }
+  // true when the app's own step was taken back (redo: put back)
+  function ownUndo(redo) {
+    const from = redo ? ownSteps.redo : ownSteps.undo;
+    const step = from[from.length - 1];
+    if (!step || editor.innerHTML !== (redo ? step.html0 : step.html1)) return false;
+    from.pop();
+    const styles = redo ? step.after : step.before;
+    const blocks = step.paths.map(atPath);
+    blocks.forEach((b, i) => { if (!b) return; if (styles[i] == null) b.removeAttribute('style'); else b.setAttribute('style', styles[i]); });
+    (redo ? ownSteps.undo : ownSteps.redo).push(step);
+    // the paragraphs it changed, selected
+    const first = blocks.find(Boolean);
+    const last = blocks.filter(Boolean).pop();
+    if (first) {
+      editor.focus({ preventScroll: true });
+      const r = document.createRange();
+      r.setStart(first, 0);
+      r.setEnd(last, last.childNodes.length);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+    afterEdit();
+    return true;
+  }
+  editor.addEventListener('beforeinput', (e) => {
+    if ((e.inputType === 'historyUndo' || e.inputType === 'historyRedo') && ownUndo(e.inputType === 'historyRedo')) e.preventDefault();
+  });
+  // a new edit of the browser's own: nothing left to put back
+  editor.addEventListener('input', (e) => { if (!/^history/.test(e.inputType || '')) ownSteps.redo.length = 0; });
+
+  /* ----- line and paragraph spacing ----- */
+
+  // The paragraphs the selection touches (or the caret is in): the
+  // innermost blocks, so a list's items, not the list.
+  const SPACED = 'p,h1,h2,h3,h4,h5,h6,li,pre,div,td,th';
+  function spacedBlocks() {
+    const r = currentRange();
+    if (!r) return [];
+    const leaf = (b) => !b.querySelector(SPACED);
+    const hit = Array.from(editor.querySelectorAll(SPACED)).filter((b) => leaf(b) && r.intersectsNode(b));
+    if (hit.length) return hit;
+    let n = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+    n = n && n.closest(SPACED);
+    return n && editor.contains(n) ? [n] : [];
+  }
+
+  // Change the style of those paragraphs, as one step Undo takes back.
+  function restyleBlocks(change) {
+    const blocks = spacedBlocks();
+    if (blocks.length) ownStep(blocks, change);
+  }
+
+  const ptIn = (v, fallback) => (/pt$/.test(v || '') ? parseFloat(v) : /px$/.test(v || '') ? parseFloat(v) * 0.75 : fallback);
+  function spacingMenu(anchor) {
+    const blocks = spacedBlocks();
+    const first = blocks[0];
+    const cs = first ? getComputedStyle(first) : null;
+    const before = cs ? ptIn(cs.marginTop, 0) : 0;
+    const after = cs ? ptIn(cs.marginBottom, 0) : 0;
+    const lh = first && /^[\d.]+$/.test(first.style.lineHeight) ? +first.style.lineHeight : null;
+    const item = (label, on, fn) => el('button', { type: 'button', role: 'menuitemradio', 'aria-checked': on ? 'true' : 'false', class: 'spacing-item' + (on ? ' on' : ''), onclick: () => { closePopover(); restoreSelection(); fn(); } }, label);
+    const act = (label, fn) => el('button', { type: 'button', role: 'menuitem', class: 'spacing-item', onclick: () => { closePopover(); restoreSelection(); fn(); } }, label);
+    const wrap = el('div', { class: 'spacing-pop', role: 'menu', 'aria-label': _('Line and paragraph spacing') },
+      LINE_HEIGHTS.map((n) => item(n === 1 ? _('Single') : n === 2 ? _('Double') : fmtNum(n), lh === n, () => restyleBlocks((st) => { st.lineHeight = String(n); }))),
+      el('div', { class: 'menu-sep' }),
+      before > 0 ? act(_('Remove space before paragraph'), () => restyleBlocks((st) => { st.marginTop = '0pt'; }))
+        : act(_('Add space before paragraph'), () => restyleBlocks((st) => { st.marginTop = '12pt'; })),
+      after > 0 ? act(_('Remove space after paragraph'), () => restyleBlocks((st) => { st.marginBottom = '0pt'; }))
+        : act(_('Add space after paragraph'), () => restyleBlocks((st) => { st.marginBottom = '12pt'; })),
+      el('div', { class: 'menu-sep' }),
+      act(_('Spacing options…'), spacingDialog));
+    openPopover(anchor, wrap, 'pop-spacing');
+    const firstBtn = wrap.querySelector('button');
+    if (firstBtn) firstBtn.focus();
+  }
+
+  // Exact spacing for the selected paragraphs; left empty, the document's own
+  async function spacingDialog() {
+    const blocks = spacedBlocks();
+    if (!blocks.length) return;
+    const st = blocks[0].style;
+    const num = (id, v) => el('input', { class: 'input', id, type: 'number', min: 0, max: 200, step: 1, value: v == null ? '' : String(Math.round(v * 10) / 10), placeholder: _('Document’s') });
+    const before = num('sp-before', ptIn(st.marginTop, null));
+    const after = num('sp-after', ptIn(st.marginBottom, null));
+    const lineNow = /^[\d.]+$/.test(st.lineHeight) ? +st.lineHeight : null;
+    const line = el('select', { class: 'input', id: 'sp-line' }, el('option', { value: '', selected: lineNow == null }, _('Document’s')),
+      LINE_HEIGHTS.concat(lineNow != null && !LINE_HEIGHTS.includes(lineNow) ? [lineNow] : []).map((n) => el('option', { value: String(n), selected: n === lineNow }, n === 1 ? _('Single') : n === 2 ? _('Double') : fmtNum(n))));
+    const body = el('div', { class: 'stack' },
+      el('div', { class: 'row2' },
+        el('label', { class: 'field' }, el('span', {}, _('Before (pt)')), before),
+        el('label', { class: 'field' }, el('span', {}, _('After (pt)')), after)),
+      el('label', { class: 'field' }, el('span', {}, _('Line spacing')), line));
+    const v = await dialog({ title: _('Paragraph spacing'), body, actions: [{ label: _('Cancel'), value: '' }, { label: _('Apply'), value: 'ok', primary: true }] });
+    if (v !== 'ok') return;
+    const pt = (input) => (input.value.trim() === '' || !Number.isFinite(+input.value) ? '' : Math.min(200, Math.max(0, +input.value)) + 'pt');
+    const b = pt(before);
+    const a = pt(after);
+    const l = line.value;
+    restoreSelection();
+    // the paragraphs it was opened for
+    const still = blocks.filter((x) => editor.contains(x));
+    if (still.length) ownStep(still, (s) => { s.marginTop = b; s.marginBottom = a; s.lineHeight = l; });
   }
 
   function tablePicker(anchor) {
@@ -2344,6 +2486,7 @@
         el('label', { class: 'field' }, el('span', {}, _('Font')), font),
         el('label', { class: 'field' }, el('span', {}, _('Size')), size)),
       el('div', { class: 'field' }, el('span', {}, _('Line spacing')), radioGroup('lh', LINE_HEIGHTS.map((n) => [n, n === 1 ? _('Single') : n === 2 ? _('Double') : String(n)]), s.lineHeight)),
+      el('div', { class: 'field' }, el('span', {}, _('Space after each paragraph')), radioGroup('after', SPACES_AFTER.concat(SPACES_AFTER.includes(s.spaceAfter || 0) ? [] : [s.spaceAfter]).map((n) => [n, n ? _('{n} pt', { n: fmtNum(n) }) : _('None')]), s.spaceAfter || 0)),
       el('div', { class: 'field' }, el('span', {}, _('Paper size')), radioGroup('paper', Object.entries(PAPER).map(([k, v]) => [k, v.label]), s.paper)),
       el('div', { class: 'field' }, el('span', {}, _('Orientation')), radioGroup('orient', [['portrait', _('Portrait')], ['landscape', _('Landscape')]], s.orientation === 'landscape' ? 'landscape' : 'portrait')),
       el('div', { class: 'field' }, el('span', {}, _('Margins')), radioGroup('margins', Object.entries(MARGINS).map(([k, v]) => [k, v.label]), s.margins)),
@@ -2359,6 +2502,7 @@
     const next = {
       font: font.value, size: +size.value,
       lineHeight: +body.querySelector('input[name=lh]:checked').value,
+      spaceAfter: +body.querySelector('input[name=after]:checked').value,
       paper: body.querySelector('input[name=paper]:checked').value,
       orientation: body.querySelector('input[name=orient]:checked').value,
       margins: body.querySelector('input[name=margins]:checked').value
@@ -2493,7 +2637,7 @@
       '@media (max-width:700px){article{margin:0;padding:20px}}',
       '@media print{body{background:#fff}article{box-shadow:none;margin:0;padding:0;max-width:none}}',
       '@page{size:' + paperOf(s).css + ';margin:' + marginCss(s) + '}',
-      'p{margin:0}h1,h2,h3,h4{line-height:1.25;margin:.9em 0 .35em}h1{font-size:2em}h2{font-size:1.5em}h3{font-size:1.25em}',
+      'p{margin:0 0 ' + (+s.spaceAfter || 0) + 'pt}h1,h2,h3,h4{line-height:1.25;margin:.9em 0 .35em}h1{font-size:2em}h2{font-size:1.5em}h3{font-size:1.25em}',
       'blockquote{margin:.6em 0;padding:.1em 0;padding-inline-start:1em;border-inline-start:3px solid #c9ced6;color:#4b5563}',
       'pre{background:#f3f4f6;padding:.8em 1em;border-radius:6px;font-family:"Courier New",monospace;font-size:.9em;white-space:pre-wrap}',
       'code{background:#f3f4f6;padding:.1em .3em;border-radius:4px;font-family:"Courier New",monospace;font-size:.92em}',
@@ -2582,7 +2726,7 @@
         '</title>\n<style>\n' + exportCss() + '\n</style>\n</head>\n<body>\n<article>' + unmarked(serialize()) + '</article>\n</body>\n</html>\n'], { type: 'text/html;charset=utf-8' }));
     }
     const s = docSettings();
-    return out(await NpDocx.export(editor, { title: name, fontCss: fontByKey(s.font).css, size: s.size, lineHeight: s.lineHeight, page: s.paper, landscape: s.orientation === 'landscape', margins: s.margins, marginsIn: s.marginsIn, header: s.header, footer: s.footer, numbers: s.numbers, firstOff: s.firstOff, lang: docLang(doc) }));
+    return out(await NpDocx.export(editor, { title: name, fontCss: fontByKey(s.font).css, size: s.size, lineHeight: s.lineHeight, spaceAfter: s.spaceAfter, page: s.paper, landscape: s.orientation === 'landscape', margins: s.margins, marginsIn: s.marginsIn, header: s.header, footer: s.footer, numbers: s.numbers, firstOff: s.firstOff, lang: docLang(doc) }));
   }
 
   // A PDF's words as paragraphs, page by page: [[{ tag, runs: [{ text, bold }] }]].
@@ -2782,7 +2926,7 @@
     const s = docSettings();
     await NpPages.layout(serialize(), {
       settings: s, paper: paperOf(s), margins: marginCss(s), font: fontByKey(s.font).css,
-      size: (+s.size || 12) + 'pt', lineHeight: +s.lineHeight || 1.5, lang: editor.lang, dir: editor.dir
+      size: (+s.size || 12) + 'pt', lineHeight: +s.lineHeight || 1.5, after: (+s.spaceAfter || 0) + 'pt', lang: editor.lang, dir: editor.dir
     });
     const done = () => {
       document.body.classList.remove('printing-sheets');
@@ -3334,6 +3478,7 @@
     st.setProperty('--doc-font', fontByKey(s.font).css);
     st.setProperty('--doc-size', (+s.size || 12) + 'pt');
     st.setProperty('--doc-lh', String(+s.lineHeight || 1.5));
+    st.setProperty('--doc-after', (+s.spaceAfter || 0) + 'pt');
     st.setProperty('--paper-w', paperOf(s).w);
     st.setProperty('--paper-h', paperOf(s).h);
     st.setProperty('--paper-pad', marginCss(s));

@@ -497,7 +497,7 @@ body.view-full .editor { min-height: calc(100vh - 160px); padding: 40px 48px 120
 
 /* ----- document content ----- */
 
-.editor p { margin: 0; }
+.editor p { margin: 0 0 var(--doc-after, 0); }
 .editor h1, .editor h2, .editor h3, .editor h4, .editor h5, .editor h6 { line-height: 1.25; margin: 0.9em 0 0.35em; font-weight: 700; }
 .editor > :first-child { margin-top: 0; }
 .editor h1 { font-size: 2em; }
@@ -1205,6 +1205,12 @@ body.focus .focus-exit:hover, body.focus .focus-exit:focus-visible { opacity: 1;
 .page > .page-edge { opacity: 0.45; cursor: pointer; }
 .page > .page-edge:hover { opacity: 0.8; }
 body.view-full .page > .page-edge { display: none; }
+
+/* the toolbar's line and paragraph spacing menu */
+.spacing-pop { display: flex; flex-direction: column; min-width: 230px; padding: 4px; }
+.spacing-item { text-align: start; padding: 7px 12px 7px 30px; border-radius: 6px; font-size: 13.5px; color: var(--ink); position: relative; }
+.spacing-item:hover, .spacing-item:focus-visible { background: var(--hover); }
+.spacing-item.on::before { content: "✓"; position: absolute; inset-inline-start: 11px; }
 
 /* Page setup: a header's or footer's text, and where it stands */
 .edge-row { display: grid; grid-template-columns: 1fr 8.5em; gap: 8px; }

@@ -751,5 +751,20 @@ NpI18n.add({
   "Page numbers": "Seitenzahlen",
   "Shown as": "Darstellung",
   "Not on the first page": "Nicht auf der ersten Seite",
-  "Header and footer: click to change them in Page setup": "Kopf- und Fußzeile: Klicken, um sie in „Seite einrichten“ zu ändern"
+  "Header and footer: click to change them in Page setup": "Kopf- und Fußzeile: Klicken, um sie in „Seite einrichten“ zu ändern",
+  "Orientation": "Ausrichtung",
+  "Portrait": "Hochformat",
+  "Landscape": "Querformat",
+  "{n} pt": "{n} pt",
+  "Space after each paragraph": "Abstand nach jedem Absatz",
+  "Line and paragraph spacing": "Zeilen- und Absatzabstand",
+  "Add space before paragraph": "Abstand vor Absatz hinzufügen",
+  "Remove space before paragraph": "Abstand vor Absatz entfernen",
+  "Add space after paragraph": "Abstand nach Absatz hinzufügen",
+  "Remove space after paragraph": "Abstand nach Absatz entfernen",
+  "Spacing options…": "Abstandsoptionen…",
+  "Document’s": "Wie im Dokument",
+  "Before (pt)": "Vor (pt)",
+  "After (pt)": "Nach (pt)",
+  "Paragraph spacing": "Absatzabstand"
 });

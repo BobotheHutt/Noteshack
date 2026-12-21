@@ -19,6 +19,7 @@
     alignCenter: '<path d="M21 6H3M17 12H7M19 18H5"/>',
     alignRight: '<path d="M21 6H3M21 12H9M21 18H7"/>',
     alignJustify: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+    spacing: '<path d="M11 6h10M11 12h10M11 18h10M5 4v16M2 7l3-3 3 3M2 17l3 3 3-3"/>',
     bullets: '<path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4" cy="6" r="1.2" fill="currentColor"/><circle cx="4" cy="12" r="1.2" fill="currentColor"/><circle cx="4" cy="18" r="1.2" fill="currentColor"/>',
     numbers: '<path d="M10 6h11M10 12h11M10 18h11M4 4h1v5M4 9h2M6 20H4c0-1.5 2-2.2 2-3.4 0-.8-.6-1.3-1.3-1.3-.5 0-.9.3-1.1.7"/>',
     checklist: '<path d="m3 7 2 2 4-4M3 17l2 2 4-4M13 6h8M13 12h8M13 18h8"/>',

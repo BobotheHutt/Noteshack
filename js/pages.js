@@ -208,6 +208,7 @@
     st.setProperty('--doc-font', opts.font);
     st.setProperty('--doc-size', opts.size);
     st.setProperty('--doc-lh', String(opts.lineHeight));
+    st.setProperty('--doc-after', opts.after || '0pt');
     st.setProperty('--paper-w', opts.paper.w);
     st.setProperty('--paper-h', opts.paper.h);
     st.setProperty('--paper-pad', opts.margins);
@@ -247,7 +248,12 @@
     await Promise.all(Array.from(src.querySelectorAll('img')).map((im) => (im.complete ? null : new Promise((res) => { im.onload = im.onerror = res; }))));
 
     const queue = Array.from(src.childNodes);
-    const fits = () => body.scrollHeight <= body.clientHeight + 0.5 && (!body.lastElementChild || bottomOf(body.lastElementChild) <= limit + 0.5);
+    // (the space after the last paragraph may run past the foot, as in Word)
+    const fits = () => {
+      const last = body.lastElementChild;
+      const after = last ? parseFloat(getComputedStyle(last).marginBottom) || 0 : 0;
+      return body.scrollHeight - after <= body.clientHeight + 0.5 && (!last || bottomOf(last) <= limit + 0.5);
+    };
     let guard = 0;
     while (queue.length && guard++ < 100000) {
       const block = queue.shift();
