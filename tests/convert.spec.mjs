@@ -257,7 +257,7 @@ test('a Strict Word file opens with its text, styles and sizes, from wherever it
   expect(word.settings.marginsIn).toEqual([1, 1, 1, 1]);
 });
 
-test('a Word file that is damaged, empty, or unpacks to far more than it says is refused with a reason, before it fills the memory', async ({ app: p }) => {
+test('a Word file that is damaged, empty, or unpacks to far more than it says is refused with a reason, before it fills the memory', async ({ app: p, errors }) => {
   const damaged = await openWord(p, await wordFile(p, { body: '', raw: '<w:document xmlns:w="' + W + '"><w:body><w:p>' }));
   expect(damaged.error).toBe('That Word file is damaged and cannot be opened.');
   const empty = await openWord(p, await wordFile(p, { body: '', raw: '<w:document xmlns:w="urn:not-word"><w:body/></w:document>' }));
@@ -278,4 +278,6 @@ test('a Word file that is damaged, empty, or unpacks to far more than it says is
     try { await NpDocx.import(buf); return 'opened'; } catch (e) { return e.message; }
   });
   expect(bomb).toBe('That Word file is damaged and cannot be opened.');
+  // Firefox reports the damaged part it was given to read in its console
+  errors.splice(0, errors.length, ...errors.filter((e) => !/XML Parsing Error/.test(e)));
 });
