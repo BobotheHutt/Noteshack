@@ -12,12 +12,20 @@ on:
         description: Also send one test problem report (it is filed as a real issue)
         type: boolean
         default: false
+# it reads the code; it deploys with its own secrets, not GitHub's token
+permissions:
+  contents: read
+# one deploy at a time, in order: a second waits for the first, so the last
+# push is the one left live
+concurrency:
+  group: online-service
+  cancel-in-progress: false
 jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: python3 tools/worker.py
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

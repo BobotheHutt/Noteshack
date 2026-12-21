@@ -2,6 +2,8 @@
 # (Actions → Tests → Run workflow): only the ones a change affects, for what
 # the machine it was made on cannot run (Firefox and WebKit). Not on every
 # push: that ran everything, every time. Leave the box empty to run them all.
+# Actions are pinned to exact commits (their version in a comment), so a
+# changed tag cannot run here; update them by hand.
 name: Tests
 on:
   workflow_dispatch:
@@ -10,22 +12,46 @@ on:
         description: Test files to run, separated by spaces (e.g. tests/pdf.spec.mjs); empty runs them all
         type: string
         default: ''
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check the test list
+        env:
+          TESTS: ${{ inputs.tests }}
+        run: |
+          for t in $TESTS; do
+            case "$t" in
+              tests/*.spec.mjs) test -f "$t" || { echo "::error::No such test file: $t"; exit 1; } ;;
+              *) echo "::error::Not a test file: $t (name files like tests/pdf.spec.mjs)"; exit 1 ;;
+            esac
+          done
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium firefox webkit
+      # the browsers, kept between runs for this version of Playwright; the
+      # system libraries they need are installed every time
+      - id: pw
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - id: browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium firefox webkit
+      - if: steps.browsers.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium firefox webkit
       - run: npx playwright test $TESTS
         env:
           TESTS: ${{ inputs.tests }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: test-results
