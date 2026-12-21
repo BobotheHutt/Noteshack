@@ -31,7 +31,7 @@ Items 1–6 are being fixed first; the rest wait.
 
 ### Improvements
 
-- Accessibility: dialogs have no accessible name and `.dlg-body` is not keyboard-scrollable (axe); `.tb-select` has almost no focus ring; no reduced-motion rule.
+- ~~Accessibility: dialogs have no accessible name and `.dlg-body` is not keyboard-scrollable (axe); `.tb-select` has almost no focus ring; no reduced-motion rule.~~ **Done (v80):** every dialog (all made by `dialog()`) is named by its heading and described by its first text; a body that overflows takes keyboard focus and scrolls. The toolbar lists and menu items show a clear focus ring. With reduced motion set, nothing slides or fades (smooth scrolls too). The scan also found text too faint on highlighted rows and chosen options: those use `--accent-text`, and the light theme's `--ink-3` is a little darker. `tests/a11y.spec.mjs` scans the page, a PDF and each kind of dialog with axe-core (test-only, MPL 2.0) in light and dark.
 - iPhone Home Screen: no `apple-touch-icon`; the manifest has only the SVG (no PNG 192/512, maskable, `id`, screenshots).
 - The PDF tools work offline only after first use online; `pdf.js` and `translate.js` (~335 KB) load on every start.
 - Workflows: no `permissions:` block, no deploy `concurrency:`, no Playwright browser cache.

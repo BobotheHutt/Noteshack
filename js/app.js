@@ -23,7 +23,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.21-79';
+  const APP_VERSION = '2026.12.21-80';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -570,7 +570,7 @@
     let i = cur ? all.indexOf(cur) + dir : (dir > 0 ? 0 : all.length - 1);
     i = (i + all.length) % all.length;
     caretTo(all[i], false);
-    all[i].scrollIntoView({ block: 'center', behavior: 'smooth' });
+    all[i].scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     editor.focus({ preventScroll: true });
     updateReview();
   }
@@ -2264,16 +2264,28 @@
 
   /* =========================================================== dialogs */
 
+  let dialogSeq = 0;
   function dialog({ title, body, actions, wide, onOpen, initial }) {
     return new Promise((resolve) => {
       closeMenus();
       closePopover();
-      const d = el('dialog', { class: 'dialog' + (wide ? ' wide' : '') });
+      // named by its heading, described by its first line of text (if any)
+      const id = 'dlg-' + (++dialogSeq);
+      const d = el('dialog', { class: 'dialog' + (wide ? ' wide' : ''), 'aria-labelledby': id + '-title' });
       const form = el('form', { method: 'dialog' });
-      const head = el('header', { class: 'dlg-head' }, el('h2', {}, title),
+      const head = el('header', { class: 'dlg-head' }, el('h2', { id: id + '-title' }, title),
         el('button', { class: 'icon-btn sm', type: 'button', 'data-icon': 'close', 'aria-label': _('Close'), onclick: () => d.close('') }));
       const main = el('div', { class: 'dlg-body' });
       if (typeof body === 'string') main.innerHTML = body; else if (body) main.append(body);
+      const text = main.firstElementChild && (main.firstElementChild.matches('.dlg-text') ? main.firstElementChild : main.firstElementChild.querySelector(':scope > .dlg-text:first-child'));
+      if (text) { text.id = text.id || id + '-text'; d.setAttribute('aria-describedby', text.id); }
+      // a body long enough to scroll can be scrolled from the keyboard
+      const scrollable = () => {
+        if (main.scrollHeight > main.clientHeight + 1) { main.tabIndex = 0; main.setAttribute('role', 'region'); main.setAttribute('aria-labelledby', id + '-title'); }
+        else { main.removeAttribute('tabindex'); main.removeAttribute('role'); main.removeAttribute('aria-labelledby'); }
+      };
+      const sized = new ResizeObserver(scrollable);
+      const changed = new MutationObserver(scrollable);
       const foot = el('footer', { class: 'dlg-foot' });
       for (const a of actions || [{ label: _('Close'), value: '' }]) {
         foot.append(el('button', { class: 'btn' + (a.primary ? ' btn-primary' : '') + (a.danger ? ' btn-danger' : ''), value: a.value, type: a.primary ? 'submit' : 'button',
@@ -2285,6 +2297,8 @@
       NpIcons.inject(d);
       d.addEventListener('close', () => {
         const v = d.returnValue;
+        sized.disconnect();
+        changed.disconnect();
         d.remove();
         resolve(v || null);
       });
@@ -2295,6 +2309,9 @@
       });
       d.showModal();
       if (onOpen) onOpen(d, main);
+      sized.observe(main);
+      for (const c of main.children) sized.observe(c);
+      changed.observe(main, { childList: true, subtree: true, characterData: true });
       const focusEl = initial ? main.querySelector(initial) : null;
       if (focusEl) { focusEl.focus(); if (focusEl.select) focusEl.select(); }
     });

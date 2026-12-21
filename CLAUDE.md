@@ -232,6 +232,10 @@ out in the browser, nothing sent:
   the English; the i18n tests fail on any missing, unused, or with different
   `{placeholders}`. Translate so it reads naturally, not word for word.
 - **Only components that allow commercial use.**
+- **Accessible:** a dialog is made only through `dialog()` (it names and
+  describes it); text on `--accent-soft` uses `--accent-text`; motion goes
+  through CSS (reduced motion turns it off) or checks it, as smooth scrolls
+  do. `tests/a11y.spec.mjs` (axe-core) fails on any serious finding.
 - **User-facing text sounds human.** The welcome popup sells the app: what you
   get, no disclaimers (a warning belongs where the thing is chosen).
 - **Nothing in the text says "no analytics" or "no trackers"** (there are
@@ -245,8 +249,10 @@ out in the browser, nothing sent:
 
 0. **The December 2026 audit (`AUDIT.md`)**: #5 (v68), #3 (v69), #4 (v70),
    #2 (v71), #6 (v72), #1 (v73), #7 (v74), #8 (v75), #9 and #10 (v76),
-   #11 (v77), #12 (v78), #13 (v79) are done. Next, one at a time with the owner agreeing each plan:
-   the improvements. Found along the way, not yet planned: editing a table
+   #11 (v77), #12 (v78), #13 (v79) are done, and the first improvement,
+   accessibility (v80). Next, one at a time with the owner agreeing each plan,
+   the other improvements in this order: home-screen icons, the
+   clickjacking header, workflows, loading, tidying `app.js`. Found along the way, not yet planned: editing a table
    with cells spanning rows (insert/delete row or column work by cell, not
    by grid), and an opened right-to-left Word file's indents shown on the
    physical left. Tick them off there as they land.

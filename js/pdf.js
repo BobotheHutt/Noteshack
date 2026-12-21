@@ -1315,7 +1315,7 @@
 
   function scrollToPage(uidv) {
     const info = S.info.get(uidv);
-    if (info) info.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (info) info.el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
     document.body.classList.remove('pdf-thumbs-open');
   }
 
