@@ -50,6 +50,10 @@ test('no sideways scrolling on small screens', async ({ app: p }) => {
   }
 });
 
+test.describe(() => {
+// the fonts come from the internet here: a stand-in for them would keep
+// Firefox from using the offline cache at all
+test.use({ fontStandIn: false });
 test('works offline once loaded', async ({ app: p, context, browserName }) => {
   // In the test tool's WebKit, "offline" blocks requests before the app's
   // offline cache can answer them: checked on GitHub, the cache was installed
@@ -65,6 +69,7 @@ test('works offline once loaded', async ({ app: p, context, browserName }) => {
   await p.reload(); await p.waitForSelector('body.ready', { timeout: 15000 });
   await expect(p.locator('#editor')).toContainText('Written before going offline');
   await context.setOffline(false);
+});
 });
 
 // A cache on the way (Cloudflare's) can still hold the previous release

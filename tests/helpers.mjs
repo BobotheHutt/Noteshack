@@ -49,8 +49,8 @@ async function remoteFiles(context) {
 }
 
 export const test = base.extend({
-  context: async ({ context, welcome, remote }, use) => {
-    await localFonts(context);
+  context: async ({ context, welcome, remote, fontStandIn }, use) => {
+    if (fontStandIn) await localFonts(context);
     // only where asked: in Firefox, any stand-in keeps the offline cache from answering
     if (remote) await remoteFiles(context);
     // the welcome popup stays away unless a test is about it
@@ -73,6 +73,9 @@ export const test = base.extend({
   // private storage (OPFS): real, writable files, as a test cannot click a
   // system dialog.
   filePickers: [false, { option: true }],
+  // fonts from NOTESHACK_FONTS where it is set; off for a test of the offline
+  // cache, as Firefox leaves the cache out for a page any stand-in answers
+  fontStandIn: [true, { option: true }],
   // the welcome popup, off unless a test is about it
   welcome: [false, { option: true }],
   // files.noteshack.org, served from tests/.fixtures/files (see above)

@@ -20,7 +20,9 @@ http.createServer((req, res) => {
   if (!file.startsWith(ROOT + path.sep) || /[\\/]\.(git|github)[\\/]|node_modules/.test(file)) { res.writeHead(403); res.end(); return; }
   fs.readFile(file, (err, body) => {
     if (err) { res.writeHead(404); res.end('not found'); return; }
-    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
+    // the headers Cloudflare adds on noteshack.org (CLAUDE.md, Framing)
+    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache',
+      'content-security-policy': "frame-ancestors 'self'", 'x-frame-options': 'SAMEORIGIN' });
     res.end(body);
   });
 }).listen(PORT);
