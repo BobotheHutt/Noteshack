@@ -183,35 +183,7 @@ test.describe('the PDF tools offline', () => {
       const mm = window.matchMedia.bind(window);
       window.matchMedia = (q) => (/display-mode:\s*standalone/.test(q) ? { matches: true, media: q, addEventListener() {}, removeEventListener() {} } : mm(q));
     });
-    await p.addInitScript(() => {
-      window.__log = [];
-      const t0 = performance.now(), f = window.fetch.bind(window), at = () => '@' + Math.round(performance.now() - t0);
-      window.fetch = (u, o) => {
-        const name = String(u).replace(/^.*vendor\//, ''); window.__log.push(`start ${name} ${at()}`);
-        return f(u, o).then((r) => { window.__log.push(`got ${name} ${r.status} ${at()}`); return r; },
-          (e) => { window.__log.push(`FAILED ${name} ${e.name} ${e.message} ${at()}`); throw e; });
-      };
-      navigator.serviceWorker.addEventListener('controllerchange', () => window.__log.push('controllerchange ' + at()));
-      for (const ev of ['beforeunload', 'pagehide', 'pageshow']) window.addEventListener(ev, () => window.__log.push(ev + ' ' + at()));
-      window.addEventListener('error', (e) => window.__log.push('error ' + e.message));
-      window.addEventListener('unhandledrejection', (e) => window.__log.push('rejection ' + e.reason));
-    });
-    p.on('console', (m) => console.log(`   console ${m.type()}: ${m.text()}`));
     await p.reload(); await p.waitForSelector('body.ready');
-    let seen = 0;
-    for (let i = 0; i < 30; i++) {
-      const s = await p.evaluate(async () => {
-        const st = await NpPdf.offline.state(), reg = await navigator.serviceWorker.getRegistration();
-        return { have: st.have, controlled: !!navigator.serviceWorker.controller, sw: reg && [reg.installing && 'installing', reg.waiting && 'waiting', reg.active && reg.active.state].filter(Boolean).join('/'),
-          installed: matchMedia('(display-mode: standalone)').matches, caches: await caches.keys(), log: window.__log };
-      });
-      console.log(`[PROBE ${browserName} ${i * 3}s] have ${s.have} of 26, controlled ${s.controlled}, sw ${s.sw}, installed ${s.installed}, caches ${s.caches.join(',')}`);
-      for (const l of s.log.slice(seen)) console.log(`   ${l}`);
-      seen = s.log.length;
-      if (s.have === 26) break;
-      await p.waitForTimeout(3000);
-    }
-    return; // PROBE: one diagnostic run only, the checks come back after
     await kept(p);
     await openOffline(p, context, ['letter.pdf', 'scan-fax.pdf']);
   });

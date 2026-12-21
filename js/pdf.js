@@ -5995,31 +5995,26 @@
   }
 
   // Fetch what is missing, a file at a time while the computer is idle: the
-  // offline cache (sw.js) keeps each as it comes. Only with the page under
-  // the offline cache's control; true once it all is kept.
+  // offline cache (sw.js) fetches and keeps each when asked, whether or not
+  // this page is under its control (a page reloaded while it was starting up
+  // never is, in Firefox), and finishes a file even if the page goes away.
+  // True once it all is kept.
+  const askToKeep = (worker, path) => new Promise((resolve) => {
+    const ch = new MessageChannel();
+    const t = setTimeout(() => resolve(false), 60000); // an offline cache too old to know the question
+    ch.port1.onmessage = (e) => { clearTimeout(t); resolve(e.data === true); };
+    worker.postMessage({ type: 'keep', path }, [ch.port2]);
+  });
   let keeping = null;
   function keepKit() {
     return keeping || (keeping = (async () => {
       if (!('serviceWorker' in navigator) || !('caches' in window)) return false;
-      await navigator.serviceWorker.ready;
-      // a first visit is taken over once the offline cache has started
-      // (sw.js claims it), however long that takes on a busy device
-      if (!navigator.serviceWorker.controller) {
-        await new Promise((r) => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }));
-      }
-      // stopped cleanly as the page starts to go away, before the browser
-      // cuts a download off itself (the next visit carries on)
-      const leaving = new AbortController();
-      // (if leaving is called off, as for unsaved work, it carries on)
-      window.addEventListener('beforeunload', () => { leaving.abort(); setTimeout(() => autoKit(false), 1000); }, { once: true });
-      window.addEventListener('pagehide', () => leaving.abort(), { once: true });
       for (const [path] of OFFLINE_KIT) {
-        if (kitPref() === 'off' || leaving.signal.aborted) return false;
+        if (kitPref() === 'off') return false;
         if (await kitHas(path)) continue;
         await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 500 }) : setTimeout(r, 200)));
-        const res = await fetch(vendorUrl(path), { signal: leaving.signal });
-        if (!res.ok) return false;
-        await res.arrayBuffer();
+        const worker = (await navigator.serviceWorker.ready).active;
+        if (!worker || !(await askToKeep(worker, path))) return false;
       }
       return true;
     })().catch(() => false).finally(() => { keeping = null; }));

@@ -32,18 +32,6 @@
     if (worker) worker.terminate();
     worker = null;
   }
-  // Leaving the page: the worker is stopped, so nothing it is fetching is
-  // left cut off halfway; if the page is shown again (back and forward),
-  // what it was asked is asked again of a new one.
-  let parked = false;
-  window.addEventListener('pagehide', () => {
-    if (!worker) return;
-    worker.terminate();
-    worker = null;
-    loaded.clear();
-    parked = true;
-  });
-  window.addEventListener('pageshow', () => { if (parked) { parked = false; crashed(); } });
   function ask(msg) {
     if (!worker) {
       worker = new Worker('js/spellworker.js?' + window.NP_V, { type: 'module' });

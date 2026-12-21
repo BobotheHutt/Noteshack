@@ -219,7 +219,15 @@ the PDF tools may ask for, with their sizes (`tests/quality.spec.mjs` checks
 them against `vendor/`: update the list when `vendor/` changes). Kept in the
 background, a file at a time while idle, once Noteshack runs installed or a
 PDF has been opened (`np.pdfkit` = `keep`); never with Save Data on, or once
-removed in Tools → Storage (`off`).
+removed in Tools → Storage (`off`). The page asks the offline cache to fetch
+and keep each file (a `keep` message to `sw.js`), so it works on a page the
+cache does not control (Firefox never takes over a page reloaded while the
+cache was starting up) and a reload cannot cut a file off.
+
+**Tests and leaving pages:** WebKit reports each load a leaving page cancels
+as an error ("…due to access control checks", "Importing a module script
+failed"); `tests/helpers.mjs` ignores those two only between a page's
+`beforeunload` and the next page's load. Fix the cause of any other.
 
 ## Slow jobs on small devices (`js/device.js`)
 

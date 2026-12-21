@@ -36,6 +36,36 @@ self.addEventListener('activate', (e) => {
     .then(() => self.clients.claim()));
 });
 
+// a library from the network, by an address of this VENDOR's own, so
+// Cloudflare cannot answer with an older one; answered as the address asked
+// for (a module's imports and a wasm file are found from it)
+async function vendorFetch(url, credentials) {
+  const got = await fetch(url.href + (url.search ? '&' : '?') + VENDOR, { cache: 'no-cache', credentials });
+  return new Response(got.body, { status: got.status, statusText: got.statusText, headers: got.headers });
+}
+
+// The page asks for a library file to be kept for offline use (js/pdf.js,
+// the PDF tools): fetched and kept here, so it does not depend on the page
+// being under this worker's control, nor end if the page goes away.
+self.addEventListener('message', (e) => {
+  const port = e.ports && e.ports[0];
+  if (!port || !e.data || e.data.type !== 'keep' || typeof e.data.path !== 'string') return;
+  const url = new URL('vendor/' + e.data.path, self.registration.scope);
+  if (url.origin !== location.origin || !url.pathname.startsWith(new URL('vendor/', self.registration.scope).pathname) || url.search || url.hash) {
+    port.postMessage(false);
+    return;
+  }
+  e.waitUntil((async () => {
+    const cache = await caches.open(VENDOR);
+    if (!(await cache.match(url.href))) {
+      const res = await vendorFetch(url, 'same-origin');
+      if (!res.ok) throw new Error(res.status);
+      await cache.put(url.href, res);
+    }
+    port.postMessage(true);
+  })().catch(() => port.postMessage(false)));
+});
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
@@ -47,15 +77,10 @@ self.addEventListener('fetch', (e) => {
     const cached = await cache.match(req) || (page ? await cache.match('./') : undefined);
     if (cached && vendor) return cached;
     try {
-      // no-cache: ask the server even if the browser's own HTTP cache thinks its copy is recent;
-      // a library by an address of this VENDOR's own, so Cloudflare cannot answer with an older one
-      let res;
-      if (vendor) {
-        const got = await fetch(url.href + (url.search ? '&' : '?') + VENDOR, { cache: 'no-cache', credentials: req.credentials });
-        // answered as the address asked for (a module's imports and a wasm file are found from it)
-        res = new Response(got.body, { status: got.status, statusText: got.statusText, headers: got.headers });
-      } else res = await fetch(req, { cache: 'no-cache' });
-      if (res.ok) cache.put(req, res.clone());
+      // no-cache: ask the server even if the browser's own HTTP cache thinks its copy is recent
+      const res = vendor ? await vendorFetch(url, req.credentials) : await fetch(req, { cache: 'no-cache' });
+      // kept to the end, even once the page has its answer
+      if (res.ok) e.waitUntil(cache.put(req, res.clone()).catch(() => {}));
       return res;
     } catch (err) {
       if (cached) return cached;

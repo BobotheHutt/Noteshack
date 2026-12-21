@@ -59,8 +59,19 @@ export const test = base.extend({
   },
   errors: async ({ page }, use) => {
     const errors = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    // A page that is leaving (reload, going elsewhere) has its unfinished
+    // loads cancelled, and WebKit reports each as one of these, though
+    // nothing is wrong: taken as errors only while the page is not leaving.
+    const CANCELLED = /due to access control checks\.$|^Importing a module script failed\.$/;
+    let leaving = false;
+    const add = (text) => { if (!(leaving && CANCELLED.test(text))) errors.push(text); };
+    page.on('pageerror', (e) => add(e.message));
+    page.on('console', (m) => {
+      if (m.type() === 'debug' && m.text() === 'noteshack-test: leaving') leaving = true;
+      else if (m.type() === 'error') add(m.text());
+    });
+    page.on('load', () => { leaving = false; });
+    await page.addInitScript(() => window.addEventListener('beforeunload', () => console.debug('noteshack-test: leaving')));
     // anything the security policy blocks
     await page.exposeFunction('__cspViolation', (v) => errors.push('blocked by the security policy: ' + v));
     await page.addInitScript(() => document.addEventListener('securitypolicyviolation', (e) => window.__cspViolation(e.violatedDirective + ' ' + e.blockedURI)));
