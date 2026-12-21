@@ -214,6 +214,13 @@ Back up all documents; Later waits a week, then two, then four
 Tools → Storage turns it off (`np.backup.off`). Notes at the bottom stack in
 `.notes` (the new-version note goes there too).
 
+**The PDF tools offline** (`OFFLINE_KIT` in `js/pdf.js`, v82): the files
+the PDF tools may ask for, with their sizes (`tests/quality.spec.mjs` checks
+them against `vendor/`: update the list when `vendor/` changes). Kept in the
+background, a file at a time while idle, once Noteshack runs installed or a
+PDF has been opened (`np.pdfkit` = `keep`); never with Save Data on, or once
+removed in Tools → Storage (`off`).
+
 ## Slow jobs on small devices (`js/device.js`)
 
 Benchmarked in December 2026 (20 scanned pages read in 37 s here, about 2.6
@@ -263,8 +270,9 @@ out in the browser, nothing sent:
    #2 (v71), #6 (v72), #1 (v73), #7 (v74), #8 (v75), #9 and #10 (v76),
    #11 (v77), #12 (v78), #13 (v79) are done, and the first improvement,
    accessibility (v80), home-screen icons (v81), the clickjacking header (a
-   Cloudflare rule, December 2026), workflows. Next, one at a time with the
-   owner agreeing each plan, the other improvements in this order: loading, tidying `app.js`. Found along the way, not yet planned: editing a table
+   Cloudflare rule, December 2026), workflows, the PDF tools offline (v82;
+   loading the big files later was measured and left out). Next, with the
+   owner agreeing the plan: tidying `app.js`. Found along the way, not yet planned: editing a table
    with cells spanning rows (insert/delete row or column work by cell, not
    by grid), and an opened right-to-left Word file's indents shown on the
    physical left. Tick them off there as they land.

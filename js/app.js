@@ -23,7 +23,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.21-81';
+  const APP_VERSION = '2026.12.21-82';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -2666,11 +2666,36 @@
       }
     };
     showDownloads();
+    // the PDF tools for offline use: kept, or not (and why not get them now)
+    const kitLine = el('li', { class: 'pdf-kit' });
+    const showKit = async () => {
+      const k = await NpPdf.offline.state();
+      const size = mbOf(k.bytes);
+      if (k.kept) {
+        kitLine.replaceChildren(_('PDF tools kept for offline use: {size} MB', { size }), ' ', el('button', { class: 'btn btn-sm', type: 'button', onclick: async () => {
+          await NpPdf.offline.drop();
+          await showKit();
+          await showUsage();
+          toast(_('Removed. The PDF tools download again when needed.'));
+        } }, _('Remove')));
+      } else {
+        const get = el('button', { class: 'btn btn-sm', type: 'button', onclick: async () => {
+          get.disabled = true;
+          get.textContent = _('Getting them…');
+          const ok = await NpPdf.offline.keep();
+          await showKit();
+          await showUsage();
+          toast(ok ? _('The PDF tools now work offline.') : _('Could not get the PDF tools. Check your connection and try again.'));
+        } }, _('Keep them'));
+        kitLine.replaceChildren(_('PDF tools not kept for offline use ({size} MB).', { size }), ' ', get);
+      }
+    };
+    await showKit();
     const body = el('div', { class: 'stack about' },
       el('ul', { class: 'facts' },
         usedLine,
         el('li', {}, NpStore.persistent ? (persisted ? _('Storage is marked persistent: the browser will not clear it to free space.') : _('Storage is “best effort”: a browser short on disk space may clear it. Back up anything important.')) : _('This browser is not allowing storage (private window?). Work is kept only until you close the tab.')),
-        downloadsLine),
+        downloadsLine, kitLine),
       el('p', { class: 'muted' }, _('Your documents are kept. Translation models and fonts download again the first time they are needed.')),
       el('label', { class: 'toggle-row' }, el('span', {}, _('Remind me to back up')),
         el('input', { type: 'checkbox', class: 'switch', id: 'remind-backup', checked: !getNum(BACKUP_OFF), onchange: (e) => setNum(BACKUP_OFF, e.target.checked ? 0 : 1) })),
@@ -4062,6 +4087,8 @@
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
       navigator.serviceWorker.register('sw.js').catch(() => {});
       setInterval(checkForUpdate, 3600000);
+      // the PDF tools kept for offline use, once things are quiet (js/pdf.js)
+      setTimeout(() => NpPdf.offline.auto(false), 4000);
     }
   }
 

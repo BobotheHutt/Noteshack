@@ -511,6 +511,7 @@
     let resaved = false;
     try {
       await loadLibs();
+      autoKit(true);
       S.docs = [];
       S.prot = [];
       // each file taken in (protected ones unlocked in memory; one kept by an
@@ -5942,7 +5943,102 @@
     if ((await isScanPage(first)) && S.rec === rec) api.toast(rec.origin ? _('With Edit text, click the image to read it and make its words editable, or turn on Read whole document.') : _('This PDF is a scan (or its letters were saved as shapes). With Edit text, click a page to read it and make its words editable, or turn on Read whole document.'), 8000);
   }
 
+  /* ----- the PDF tools offline ----- */
+
+  // Everything the PDF tools may ask for, with its size: the reader and its
+  // worker, the standard fonts, the image decoders (scans, JPEG 2000, JBIG2),
+  // the editor, language detection, the unlocker for protected PDFs and the
+  // letters of scans. Not the character maps for Chinese, Japanese and Korean
+  // (kept as such a PDF asks for them) or the fonts a PDF is matched to
+  // (fetched as needed). tests/quality.spec.mjs checks the list against vendor/.
+  const OFFLINE_KIT = [
+    ['pdfjs/pdf.min.mjs', 523774],
+    ['pdfjs/pdf.worker.min.mjs', 1321307],
+    ['pdfjs/iccs/CGATS001Compat-v2-micro.icc', 8464],
+    ['pdfjs/standard_fonts/FoxitDingbats.pfb', 29513],
+    ['pdfjs/standard_fonts/FoxitFixed.pfb', 17597],
+    ['pdfjs/standard_fonts/FoxitFixedBold.pfb', 18055],
+    ['pdfjs/standard_fonts/FoxitFixedBoldItalic.pfb', 19151],
+    ['pdfjs/standard_fonts/FoxitFixedItalic.pfb', 18746],
+    ['pdfjs/standard_fonts/FoxitSerif.pfb', 19469],
+    ['pdfjs/standard_fonts/FoxitSerifBold.pfb', 19395],
+    ['pdfjs/standard_fonts/FoxitSerifBoldItalic.pfb', 20733],
+    ['pdfjs/standard_fonts/FoxitSerifItalic.pfb', 21227],
+    ['pdfjs/standard_fonts/FoxitSymbol.pfb', 16729],
+    ['pdfjs/standard_fonts/LiberationSans-Bold.ttf', 137052],
+    ['pdfjs/standard_fonts/LiberationSans-BoldItalic.ttf', 135124],
+    ['pdfjs/standard_fonts/LiberationSans-Italic.ttf', 162036],
+    ['pdfjs/standard_fonts/LiberationSans-Regular.ttf', 139512],
+    ['pdfjs/wasm/jbig2.wasm', 103671],
+    ['pdfjs/wasm/openjpeg.wasm', 251131],
+    ['pdfjs/wasm/qcms_bg.wasm', 96589],
+    ['pdf-lib/pdf-lib.min.js', 525099],
+    ['pdf-lib/fontkit.umd.min.js', 758440],
+    ['franc/franc.min.js', 174856],
+    ['qpdf/qpdf.js', 43376],
+    ['qpdf/qpdf.wasm', 1334286],
+    ['opentype/opentype.min.js', 171001]
+  ];
+  const KIT_KEY = 'np.pdfkit'; // 'keep' once wanted, 'off' once removed; nothing before
+  const kitPref = () => { try { const v = localStorage.getItem(KIT_KEY); return v === 'keep' || v === 'off' ? v : ''; } catch (e) { return ''; } };
+  const setKitPref = (v) => { try { localStorage.setItem(KIT_KEY, v); } catch (e) { /* this visit only */ } };
+  const kitBytes = OFFLINE_KIT.reduce((n, [, size]) => n + size, 0);
+  const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const saveData = () => !!(navigator.connection && navigator.connection.saveData);
+  const kitHas = async (path) => !!(await caches.match(vendorUrl(path)));
+
+  // how much of it the offline cache holds
+  async function kitState() {
+    let have = 0;
+    if ('caches' in window) for (const [path] of OFFLINE_KIT) if (await kitHas(path)) have++;
+    return { kept: have === OFFLINE_KIT.length, have, total: OFFLINE_KIT.length, bytes: kitBytes, wanted: kitPref() };
+  }
+
+  // Fetch what is missing, a file at a time while the computer is idle: the
+  // offline cache (sw.js) keeps each as it comes. Only with the page under
+  // the offline cache's control; true once it all is kept.
+  let keeping = null;
+  function keepKit() {
+    return keeping || (keeping = (async () => {
+      if (!('serviceWorker' in navigator) || !('caches' in window)) return false;
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller) {
+        await new Promise((r) => { navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }); setTimeout(r, 10000); });
+        if (!navigator.serviceWorker.controller) return false;
+      }
+      for (const [path] of OFFLINE_KIT) {
+        if (kitPref() === 'off') return false;
+        if (await kitHas(path)) continue;
+        await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 3000 }) : setTimeout(r, 200)));
+        const res = await fetch(vendorUrl(path));
+        if (!res.ok) return false;
+        await res.arrayBuffer();
+      }
+      return true;
+    })().catch(() => false).finally(() => { keeping = null; }));
+  }
+
+  // Kept without asking where working offline is expected: Noteshack
+  // installed, or a PDF opened before (the rest follows what that one needed);
+  // never once removed in Storage, or with the browser saving data.
+  function autoKit(opened) {
+    if (kitPref() === 'off' || saveData()) return;
+    if (opened && kitPref() !== 'keep') setKitPref('keep');
+    if (kitPref() === 'keep' || installed()) keepKit();
+  }
+
+  async function dropKit() {
+    setKitPref('off');
+    for (const name of await caches.keys()) {
+      if (!/^noteshack-vendor-/.test(name)) continue;
+      const c = await caches.open(name);
+      for (const [path] of OFFLINE_KIT) await c.delete(vendorUrl(path));
+    }
+  }
+
   window.NpPdf = {
+    // the PDF tools kept for offline use: { files, state(), keep(), drop(), auto(opened) }
+    offline: { files: OFFLINE_KIT, state: kitState, keep: async () => { setKitPref('keep'); return keepKit(); }, drop: dropKit, auto: autoKit },
     // the closest fonts from the last look-based match, for diagnosing a poor match
     get lastMatch() { return S.lastMatch; },
     init, open, close, newRecord,

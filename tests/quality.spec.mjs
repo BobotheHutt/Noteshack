@@ -143,3 +143,90 @@ test('menus open over the toolbars, PDF ones included', async ({ app: p }) => {
   await p.click('.menu-btn:has-text("File")');
   expect(await menuOnTop()).toBe(true);
 });
+
+// The PDF tools offline: kept in the background where working offline is
+// expected (installed, or after a first PDF), so a PDF opens with no
+// connection, whatever it needs (standard fonts, image decoders).
+test.describe('the PDF tools offline', () => {
+  // the fonts come from the internet here: a stand-in for them would keep
+  // Firefox from using the offline cache at all
+  test.use({ fontStandIn: false });
+  const kit = (p) => p.evaluate(() => NpPdf.offline.state());
+  const kept = (p) => expect.poll(async () => (await kit(p)).kept, { timeout: 90000, intervals: [1000] }).toBe(true);
+  // open a PDF with no connection, from a page loaded with none
+  async function openOffline(p, context, names) {
+    await context.setOffline(true);
+    await p.reload(); await p.waitForSelector('body.ready', { timeout: 15000 });
+    for (const name of names) {
+      await openFile(p, name);
+      await expect(p.locator('.pdf-page canvas').first()).toBeVisible({ timeout: 30000 });
+      await expect(p.locator('#toast')).not.toContainText('Could not load');
+    }
+    await context.setOffline(false);
+  }
+
+  test('the list is what vendor/ holds', async ({ app: p }) => {
+    const files = await p.evaluate(() => NpPdf.offline.files);
+    expect(files.length).toBeGreaterThan(20);
+    for (const [path, size] of files) expect(fs.statSync('vendor/' + path).size, path).toBe(size);
+  });
+
+  test('installed: kept without a PDF ever opened, and a PDF opens offline', async ({ app: p, context, browserName }) => {
+    test.skip(browserName === 'webkit', 'the test tool cannot emulate offline with a service worker in WebKit');
+    test.setTimeout(180000);
+    // as a home-screen app is shown
+    await p.addInitScript(() => {
+      const mm = window.matchMedia.bind(window);
+      window.matchMedia = (q) => (/display-mode:\s*standalone/.test(q) ? { matches: true, media: q, addEventListener() {}, removeEventListener() {} } : mm(q));
+    });
+    await p.reload(); await p.waitForSelector('body.ready');
+    await kept(p);
+    await openOffline(p, context, ['letter.pdf', 'scan-fax.pdf']);
+  });
+
+  test('in a browser tab: kept once a PDF is opened, so a different kind opens offline', async ({ app: p, context, browserName }) => {
+    test.skip(browserName === 'webkit', 'the test tool cannot emulate offline with a service worker in WebKit');
+    test.setTimeout(180000);
+    await p.waitForTimeout(5000);
+    expect((await kit(p)).have).toBe(0); // not before a PDF
+    await openFile(p, 'letter.pdf');
+    await expect(p.locator('.pdf-page canvas').first()).toBeVisible({ timeout: 30000 });
+    await kept(p);
+    await openOffline(p, context, ['scan-fax.pdf', 'form.pdf']);
+  });
+
+  test('with the browser saving data, nothing more is fetched', async ({ app: p }) => {
+    await p.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true }, configurable: true }));
+    await p.reload(); await p.waitForSelector('body.ready');
+    await openFile(p, 'letter.pdf');
+    await expect(p.locator('.pdf-page canvas').first()).toBeVisible({ timeout: 30000 });
+    await p.waitForTimeout(8000);
+    const k = await kit(p);
+    expect(k.kept).toBe(false);
+    expect(k.have).toBeLessThan(8);
+  });
+
+  test('Storage shows them, removes them for good, and gets them on request', async ({ app: p }) => {
+    test.setTimeout(180000);
+    await openFile(p, 'letter.pdf');
+    await expect(p.locator('.pdf-page canvas').first()).toBeVisible({ timeout: 30000 });
+    await kept(p);
+    await p.evaluate(() => document.querySelector('[data-action="storage"]').click());
+    const line = p.locator('dialog[open] .pdf-kit');
+    await expect(line).toContainText(/PDF tools kept for offline use: \d+[.,]\d MB/);
+    await line.getByRole('button', { name: 'Remove' }).click();
+    await expect(line).toContainText('PDF tools not kept for offline use');
+    expect(await kit(p)).toMatchObject({ have: 0, wanted: 'off' });
+    // opening a PDF does not bring them back
+    await p.keyboard.press('Escape');
+    await openFile(p, 'memo.pdf');
+    await expect(p.locator('.pdf-page canvas').first()).toBeVisible({ timeout: 30000 });
+    await p.waitForTimeout(5000);
+    expect((await kit(p)).kept).toBe(false);
+    // asked for: kept again
+    await p.evaluate(() => document.querySelector('[data-action="storage"]').click());
+    await line.getByRole('button', { name: 'Keep them' }).click();
+    await expect(line).toContainText('PDF tools kept for offline use', { timeout: 90000 });
+    await expect(p.locator('#toast')).toContainText('The PDF tools now work offline.');
+  });
+});
