@@ -451,7 +451,13 @@
       const share = n ? NpTables.widthsOr(el) : [100];
       const colWs = share.map((p) => Math.floor(this.contentTw * p / 100));
       const spanW = (c, span) => colWs.slice(c, c + span).reduce((a, b) => a + b, 0);
-      let xml = '<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/>' + (this.rtl ? '<w:bidiVisual/>' : '') + '<w:tblW w:w="' + spanW(0, cols) + '" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>';
+      // its lines: the grid style's, or which of them it shows
+      const kind = NpTables.bordersOf(el);
+      const line = (side, on) => '<w:' + side + (on ? ' w:val="single" w:sz="4" w:space="0" w:color="BFC4CC"/>' : ' w:val="nil"/>');
+      const outer = kind === 'all' || kind === 'outside';
+      const inner = kind === 'all' || kind === 'inside';
+      const borders = kind === 'all' ? '' : '<w:tblBorders>' + ['top', 'left', 'bottom', 'right'].map((s) => line(s, outer)).join('') + line('insideH', inner) + line('insideV', inner) + '</w:tblBorders>';
+      let xml = '<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/>' + (this.rtl ? '<w:bidiVisual/>' : '') + '<w:tblW w:w="' + spanW(0, cols) + '" w:type="dxa"/>' + borders + '<w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>';
       for (let i = 0; i < cols; i++) xml += '<w:gridCol w:w="' + colWs[i] + '"/>';
       xml += '</w:tblGrid>';
       rows.forEach((r, ri) => {
@@ -465,8 +471,11 @@
           const span = at ? at.cs : 1;
           const merge = at && at.rs > 1 ? (top ? '<w:vMerge w:val="restart"/>' : '<w:vMerge/>') : '';
           const th = !!at && at.cell.tagName === 'TH';
+          // its colour, or a header cell's light grey
+          const own = at && at.cell.style.backgroundColor ? NpColor.hex(at.cell.style.backgroundColor) : null;
+          const fill = own || (th ? 'F2F3F5' : null);
           const tcPr = '<w:tcPr><w:tcW w:w="' + spanW(c, span) + '" w:type="dxa"/>' + (span > 1 ? '<w:gridSpan w:val="' + span + '"/>' : '') + merge +
-            (th ? '<w:shd w:val="clear" w:color="auto" w:fill="F2F3F5"/>' : '') + '</w:tcPr>';
+            (fill ? '<w:shd w:val="clear" w:color="auto" w:fill="' + fill + '"/>' : '') + '</w:tcPr>';
           // a place a cell above covers, or a row shorter than the rest: an empty cell
           if (!at || !top) { xml += '<w:tc>' + tcPr + '<w:p/></w:tc>'; continue; }
           const out = [];
@@ -857,6 +866,7 @@
     // styles: their own layer, and their name
     const styleById = new Map();
     let defaultPStyle = null;
+    let defaultTStyle = null;
     let defaults = { p: {}, r: {} };
     if (stylesXml) {
       const dd = stylesXml.getElementsByTagNameNS(NS.w, 'docDefaults')[0];
@@ -865,8 +875,10 @@
         const id = attr(s, 'styleId');
         styleById.set(id, {
           type: attr(s, 'type'), name: (attr(kid(s, 'name'), 'val') || '').toLowerCase(),
-          basedOn: attr(kid(s, 'basedOn'), 'val'), p: readP(kid(s, 'pPr')), r: readR(kid(s, 'rPr'))
+          basedOn: attr(kid(s, 'basedOn'), 'val'), p: readP(kid(s, 'pPr')), r: readR(kid(s, 'rPr')),
+          borders: kid(kid(s, 'tblPr'), 'tblBorders')
         });
+        if (attr(s, 'type') === 'table' && /^(1|true|on)$/i.test(attr(s, 'default') || '')) defaultTStyle = id;
         if (attr(s, 'type') === 'paragraph' && /^(1|true|on)$/i.test(attr(s, 'default') || '')) defaultPStyle = id;
       }
     }
@@ -1304,6 +1316,31 @@
       return { tag, inner, props, item, styleId, pageBreaks: breaks.length - 1 + (props.pageBreakBefore ? 1 : 0), breakFirst: !!props.pageBreakBefore };
     }
 
+    // Which of a table's lines show: each side from the table's own
+    // borders, else its style's (and the styles that is based on), else
+    // the default table style's; Word's plain table has none. Lines set
+    // only on the cells (as Google Docs writes them) count as all.
+    function bordersOfTable(tbl) {
+      const tblPr = kid(tbl, 'tblPr');
+      const layers = [];
+      const sid = attr(kid(tblPr, 'tblStyle'), 'val') || defaultTStyle;
+      for (const s of chain(sid)) if (s.borders) layers.push(s.borders);
+      if (kid(tblPr, 'tblBorders')) layers.push(kid(tblPr, 'tblBorders'));
+      const on = (side) => {
+        let v = false;
+        for (const b of layers) { const e = kid(b, side); if (e) v = !/^(nil|none)$/i.test(attr(e, 'val') || 'nil'); }
+        return v;
+      };
+      const side = (n) => on(n) || on(n === 'left' ? 'start' : n === 'right' ? 'end' : n);
+      let outer = ['top', 'left', 'bottom', 'right'].some(side);
+      let inner = on('insideH') || on('insideV');
+      if (!outer && !inner) {
+        const tcb = tbl.getElementsByTagNameNS(NS.w, 'tcBorders')[0];
+        if (tcb && Array.from(tcb.children).some((e) => !/^(nil|none)$/i.test(attr(e, 'val') || 'nil'))) outer = inner = true;
+      }
+      return outer && inner ? '' : outer ? 'np-b-outside' : inner ? 'np-b-inside' : 'np-b-none';
+    }
+
     async function table(tbl) {
       // cells by row; one merged down (vMerge) is a cell spanning those rows
       const rows = [];
@@ -1319,7 +1356,11 @@
           const vm = kid(tcPr, 'vMerge');
           const goesOn = vm && (attr(vm, 'val') || 'continue') === 'continue';
           if (goesOn && open.has(col)) { open.get(col).rowspan++; col += span; continue; }
-          const cell = { tag: header ? 'th' : 'td', span, rowspan: 1, content: await body(tc) };
+          // its colour (Word's own, not white or automatic; on a header
+          // cell, not the light grey Noteshack writes for one)
+          const fill = (attr(kid(tcPr, 'shd'), 'fill') || '').toUpperCase();
+          const bg = /^[0-9A-F]{6}$/.test(fill) && fill !== 'FFFFFF' && !(header && fill === 'F2F3F5') ? '#' + fill.toLowerCase() : '';
+          const cell = { tag: header ? 'th' : 'td', span, rowspan: 1, bg, content: await body(tc) };
           if (vm && !goesOn) open.set(col, cell); else open.delete(col);
           row.push(cell);
           col += span;
@@ -1330,12 +1371,13 @@
       // Word's columns, as shares of the table (checked against its grid when the document is cleaned)
       const gridW = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => tw(g, 'w') || 0);
       const total = gridW.reduce((a, b) => a + b, 0);
-      let html = '<table>' + (gridW.length > 1 && total > 0 && gridW.every((x) => x > 0)
+      const lines = bordersOfTable(tbl);
+      let html = '<table' + (lines ? ' class="' + lines + '"' : '') + '>' + (gridW.length > 1 && total > 0 && gridW.every((x) => x > 0)
         ? '<colgroup>' + gridW.map((x) => '<col style="width: ' + Math.round(x / total * 10000) / 100 + '%">').join('') + '</colgroup>' : '') + '<tbody>';
       for (const row of rows) {
         html += '<tr>';
         for (const c of row) {
-          html += '<' + c.tag + (c.span > 1 ? ' colspan="' + c.span + '"' : '') + (c.rowspan > 1 ? ' rowspan="' + c.rowspan + '"' : '') + '>' + (c.content || '<br>') + '</' + c.tag + '>';
+          html += '<' + c.tag + (c.span > 1 ? ' colspan="' + c.span + '"' : '') + (c.rowspan > 1 ? ' rowspan="' + c.rowspan + '"' : '') + (c.bg ? ' style="background-color: ' + c.bg + '"' : '') + '>' + (c.content || '<br>') + '</' + c.tag + '>';
         }
         html += '</tr>';
       }

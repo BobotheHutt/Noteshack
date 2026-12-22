@@ -1,6 +1,7 @@
 /* Noteshack — tables in a document: inserting one, rows and columns added
-   and removed, cells merged and split, column widths dragged or set (each
-   one step of Undo), Tab from cell to cell. Cells may
+   and removed, cells merged and split, column widths dragged or set, cells
+   shaded, the table's lines chosen (each one step of Undo), Tab from cell
+   to cell. Cells may
    span rows and columns (from Word, or pasted): every change is worked out
    on the table's grid, never from a cell's place in its row.
    NpTables.grid(table) is also how the Word and Markdown exports read a
@@ -89,11 +90,24 @@
     if (n > 1) cell.setAttribute(name, n); else cell.removeAttribute(name);
   }
 
-  function newCell(tag, cs) {
+  // (from: the cell it is added beside or split from, whose shading it takes, as in Word)
+  function newCell(tag, cs, from) {
     const cell = document.createElement(tag);
     cell.innerHTML = '<br>';
     setSpan(cell, 'colspan', cs || 1);
+    if (from && from.style.backgroundColor) cell.style.backgroundColor = from.style.backgroundColor;
     return cell;
+  }
+
+  /* ----- lines and shading ----- */
+
+  // The table's lines: all (no class), outside only, inside only, or none
+  const BORDERS = ['all', 'outside', 'inside', 'none'];
+  const bordersOf = (table) => BORDERS.find((b) => table.classList.contains('np-b-' + b)) || 'all';
+  function setBorders(table, kind) {
+    for (const b of BORDERS) table.classList.remove('np-b-' + b);
+    if (kind !== 'all' && BORDERS.includes(kind)) table.classList.add('np-b-' + kind);
+    if (!table.classList.length) table.removeAttribute('class');
   }
 
   // put a cell into row r of the grid at column c: before the first cell
@@ -142,7 +156,7 @@
           cs++;
         }
       }
-      tr.appendChild(newCell(tag, cs));
+      tr.appendChild(newCell(tag, cs, near && near.cell));
       c += cs;
     }
   }
@@ -173,9 +187,10 @@
         if (!grown.has(at.cell)) { grown.add(at.cell); setSpan(at.cell, 'colspan', at.cs + 1); }
         return;
       }
-      if (at && at.r < r) return placeCell(g, r, newCell(at.cell.tagName === 'TH' ? 'th' : 'td'), C);
+      const from = (g.at[r][ref] || at || g.at[r][C - 1] || {}).cell;
+      if (at && at.r < r) return placeCell(g, r, newCell(at.cell.tagName === 'TH' ? 'th' : 'td', 1, from), C);
       const beside = at || g.at[r][C - 1];
-      placeCell(g, r, newCell(beside && beside.cell.tagName === 'TH' ? 'th' : 'td'), C);
+      placeCell(g, r, newCell(beside && beside.cell.tagName === 'TH' ? 'th' : 'td', 1, from), C);
     });
     if (w) { w.splice(C, 0, w[clamp(ref, 0, w.length - 1)]); setWidths(table, w); }
   }
@@ -259,6 +274,13 @@
     return { r0, c0, r1, c1 };
   }
 
+  // the cells inside that rectangle, in reading order
+  function inRect(g, places) {
+    const { r0, c0, r1, c1 } = rectOf(g, places);
+    return [...new Set(g.at.slice(r0, r1 + 1).flatMap((row) => row.slice(c0, c1 + 1)).filter(Boolean))]
+      .sort((a, b) => a.r - b.r || a.c - b.c);
+  }
+
   const holds = (cell) => /\S/.test(cell.textContent) || !!cell.querySelector('img,table,hr');
   const BLOCKS = 'p,div,h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,hr';
 
@@ -274,8 +296,7 @@
   function merge(clone, places) {
     const g = grid(clone);
     const { r0, c0, r1, c1 } = rectOf(g, places);
-    const inside = [...new Set(g.at.slice(r0, r1 + 1).flatMap((row) => row.slice(c0, c1 + 1)).filter(Boolean))]
-      .sort((a, b) => a.r - b.r || a.c - b.c);
+    const inside = inRect(g, places);
     if (inside.length < 2) return null;
     const full = inside.filter((e) => holds(e.cell));
     let html = '<br>';
@@ -329,7 +350,7 @@
     for (let i = 0, R = r; i < rows; R += hs[i], i++) {
       for (let j = 0, C = c; j < cols; C += ws[j], j++) {
         if (!i && !j) continue;
-        const n = newCell(tag, ws[j]);
+        const n = newCell(tag, ws[j], cell);
         setSpan(n, 'rowspan', hs[i]);
         placeCell(grid(clone), R, n, C);
       }
@@ -352,7 +373,7 @@
     if (!here) return;
     const { r, c, rs, cs } = here;
     // the change is made on a copy, put in place as one step of Undo
-    const places = op === 'merge' ? touched(table) : null;
+    const places = op === 'merge' || op === 'shade' ? touched(table) : null;
     const clone = table.cloneNode(true);
     let target = [r, c];
     // the same places on the copy
@@ -387,6 +408,16 @@
     } else if (op === 'width') {
       if (!Number.isFinite(pct)) return;
       setWidths(clone, cellWidth(widthsOr(clone), c, cs, pct));
+    } else if (op === 'shade') {
+      // the selected cells (the caret's when none), as a #rrggbb colour or none
+      const color = /^#[0-9a-f]{6}$/i.test(opts.color || '') ? opts.color : null;
+      const cg = grid(clone);
+      for (const e of inRect(cg, places.length ? places.map(onClone) : [onClone(here)])) {
+        if (color) e.cell.style.backgroundColor = color; else e.cell.style.removeProperty('background-color');
+        if (!e.cell.getAttribute('style')) e.cell.removeAttribute('style');
+      }
+    } else if (op === 'borders') {
+      setBorders(clone, opts.kind);
     } else if (op === 'even') {
       setWidths(clone, null);
     } else if (op === 'header') {
@@ -542,5 +573,5 @@
     }, { passive: false });
   }
 
-  window.NpTables = { init, grid, insertTable, tableOp, moveCell, canMerge, widths, widthsOr, fitCols, cellShare };
+  window.NpTables = { init, grid, insertTable, tableOp, moveCell, canMerge, widths, widthsOr, fitCols, cellShare, bordersOf };
 })();

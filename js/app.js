@@ -28,7 +28,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.22-90';
+  const APP_VERSION = '2026.12.22-91';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -1915,6 +1915,9 @@
           el('button', { class: 'ctx-btn text', type: 'button', title: _('Or drag the line between two columns'), onclick: () => widthDialog(cell) }, _('Column width…')),
           el('button', { class: 'ctx-btn text', type: 'button', disabled: !NpTables.widths(cell.closest('table')), onclick: () => tableOp('even') }, _('Even columns')),
           el('span', { class: 'tb-sep' }),
+          el('button', { class: 'ctx-btn text', type: 'button', 'aria-haspopup': 'true', onclick: (e) => shadingPicker(e.currentTarget) }, _('Shading')),
+          el('button', { class: 'ctx-btn text', type: 'button', 'aria-haspopup': 'true', onclick: (e) => bordersPicker(e.currentTarget, cell) }, _('Borders')),
+          el('span', { class: 'tb-sep' }),
           ctxButton('header', _('Header row on or off'), () => tableOp('header'), { class: 'ctx-btn' + (cell.closest('table').rows[0] && cell.closest('table').rows[0].cells[0] && cell.closest('table').rows[0].cells[0].tagName === 'TH' ? ' on' : '') }),
           el('span', { class: 'tb-sep' }),
           ctxButton('trash', _('Delete table'), () => tableOp('del-table'))
@@ -2386,6 +2389,29 @@
     if (still.length) ownStep(still, (s) => { s.marginTop = b; s.marginBottom = a; s.lineHeight = l; });
   }
 
+  // a table cell's colour: the selected cells, or the caret's
+  function shadingPicker(anchor) {
+    const pick = (c) => { closePopover(); restoreSelection(); tableOp('shade', { color: c }); };
+    const grid = el('div', { class: 'swatches', role: 'listbox', 'aria-label': _('Shading') },
+      PALETTE.map((c) => el('button', { class: 'swatch', type: 'button', title: c, 'aria-label': c, style: 'background:' + c, onclick: () => pick(c) })));
+    const custom = el('input', { type: 'color', value: '#fff2cc', 'aria-label': _('Custom color') });
+    custom.addEventListener('change', () => pick(custom.value));
+    openPopover(anchor, el('div', { class: 'color-pop' },
+      el('button', { class: 'color-reset', type: 'button', onclick: () => pick(null) }, _('No color')),
+      grid, el('label', { class: 'custom-color' }, custom, el('span', {}, _('Custom color…')))), 'pop-color');
+  }
+
+  // which of the table's lines show
+  function bordersPicker(anchor, cell) {
+    const now = NpTables.bordersOf(cell.closest('table'));
+    const item = (kind, label) => el('button', { type: 'button', role: 'menuitemradio', 'aria-checked': now === kind ? 'true' : 'false', class: 'spacing-item' + (now === kind ? ' on' : ''),
+      onclick: () => { closePopover(); restoreSelection(); tableOp('borders', { kind, cell }); } }, label);
+    const wrap = el('div', { class: 'spacing-pop', role: 'menu', 'aria-label': _('Borders') },
+      item('all', _('All lines')), item('outside', _('Outside only')), item('inside', _('Inside only')), item('none', _('No lines')));
+    openPopover(anchor, wrap, 'pop-spacing');
+    wrap.querySelector('button').focus();
+  }
+
   function tablePicker(anchor) {
     const MAX = 10;
     const wrap = el('div', { class: 'grid-pop' });
@@ -2697,7 +2723,8 @@
       'blockquote{margin:.6em 0;padding:.1em 0;padding-inline-start:1em;border-inline-start:3px solid #c9ced6;color:#4b5563}',
       'pre{background:#f3f4f6;padding:.8em 1em;border-radius:6px;font-family:"Courier New",monospace;font-size:.9em;white-space:pre-wrap}',
       'code{background:#f3f4f6;padding:.1em .3em;border-radius:4px;font-family:"Courier New",monospace;font-size:.92em}',
-      'table{border-collapse:collapse;width:100%;margin:.6em 0}th,td{border:1px solid #c9ced6;padding:.35em .6em;vertical-align:top;text-align:start}th{background:#f2f3f5}',
+      'table{border-collapse:collapse;width:100%;margin:.6em 0}th,td{border:1px solid #c9ced6;padding:.35em .6em;vertical-align:top;text-align:start}th{background:#f2f3f5}' +
+      'table.np-b-outside{border:1px solid #c9ced6}table.np-b-outside>*>tr>*,table.np-b-none>*>tr>*{border-style:none}table.np-b-inside{border-style:hidden}',
       'img{max-width:100%;height:auto}img.img-center{display:block;margin:.5em auto}img.img-left{float:left;margin:.2em 1em .5em 0}img.img-right{float:right;margin:.2em 0 .5em 1em}',
       'ul.checklist{list-style:none;padding-inline-start:.2em}ul.checklist>li::before{content:"☐ "}ul.checklist>li[data-checked="true"]::before{content:"☑ "}ul.checklist>li[data-checked="true"]{text-decoration:line-through;color:#6b7280}',
       'hr{border:0;border-top:1px solid #c9ced6;margin:1em 0}hr.page-break{border:0;break-after:page;margin:0}',

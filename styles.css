@@ -622,6 +622,13 @@ body.view-full .editor { min-height: calc(100vh - 160px); padding: 40px 48px 120
   min-width: 2em;
 }
 .editor th { background: var(--paper-muted); font-weight: 650; }
+/* a table's lines: outside only, inside only (the outer edge hidden), or
+   none (faint guides while writing, nothing on paper) */
+.editor table.np-b-outside { border: 1px solid var(--paper-line); }
+.editor table.np-b-outside > * > tr > :is(td, th),
+.editor table.np-b-none > * > tr > :is(td, th) { border-style: none; }
+.editor table.np-b-inside { border-style: hidden; }
+.editor:not(.np-sheet-body) table.np-b-none > * > tr > :is(td, th) { border: 1px dashed color-mix(in srgb, var(--paper-line) 55%, transparent); }
 /* over the line between two columns, and while dragging it */
 .editor.np-col-resize, .editor.np-col-resize * { cursor: col-resize; }
 .editor img { max-width: 100%; height: auto; vertical-align: bottom; cursor: default; }

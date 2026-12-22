@@ -197,7 +197,18 @@ column copies its neighbour's, a deleted one is shared out, a merge or
 split keeps the look). Dragging the line between columns changes the two
 beside it (the table always fills the width), shown live and put in as
 one Undo step on release; Column width… sets the caret cell's columns in
-inches or cm (A4). Word reads and writes them as `tblGrid` and `tcW`. A new file goes into
+inches or cm (A4). Word reads and writes them as `tblGrid` and `tcW`.
+**Shading and lines** (v91): a cell's colour is its `background-color`
+(Shading on the table bar: the selected cells, the caret's otherwise; new
+rows, columns and split cells take the colour beside them). A table's
+lines are one of four, a checked class: none (all lines), `np-b-outside`,
+`np-b-inside` (the table's edge `hidden`), `np-b-none` (dashed guides on
+screen, nothing on paper). Cells' lines are `border-style: none`, never a
+transparent colour, which would win over the table's edge. Word: `shd`
+both ways (a header cell's own grey F2F3F5 is not read as a colour), and
+the lines from the table's `tblBorders`, its style's, else the default
+table style's (Word's plain table has none; lines only on cells count as
+all). A new file goes into
 `index.html`, `sw.js`'s list and its release number like the rest.
 
 ## Translation (`js/translate.js`, `worker/index.js`)

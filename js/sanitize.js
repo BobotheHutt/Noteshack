@@ -59,7 +59,7 @@
     H1: [], H2: [], H3: [], H4: [], H5: [], H6: [],
     UL: ['class'], OL: ['start', 'type', 'class'], LI: ['data-checked'],
     A: ['href', 'title'], IMG: ['src', 'alt', 'class'],
-    TABLE: [], THEAD: [], TBODY: [], TFOOT: [], TR: [], TH: ['colspan', 'rowspan'], TD: ['colspan', 'rowspan'],
+    TABLE: ['class'], THEAD: [], TBODY: [], TFOOT: [], TR: [], TH: ['colspan', 'rowspan'], TD: ['colspan', 'rowspan'],
     HR: ['class'], CAPTION: [], FONT: []
   };
 
@@ -68,7 +68,9 @@
     // list markers other than "1." (from Word: "1", "1)", "(1)", "1.1.", "1.1")
     OL: ['np-plain', 'np-rp', 'np-pp', 'np-outline', 'np-outline-bare'],
     IMG: ['img-left', 'img-center', 'img-right'],
-    HR: ['page-break']
+    HR: ['page-break'],
+    // which of its lines a table shows (js/tables.js)
+    TABLE: ['np-b-outside', 'np-b-inside', 'np-b-none']
   };
 
   // what a document keeps (a Word file's layout among it: indents, spacing,

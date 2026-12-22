@@ -391,3 +391,126 @@ test('a table split across printed pages keeps its widths on each', async ({ app
   expect(pieces.length).toBeGreaterThan(1);
   for (const x of pieces) expect(x).toBe(15);
 });
+
+/* ----- shading and lines ----- */
+
+const bgs = (p) => p.evaluate(() => Array.from(document.querySelectorAll('#editor td, #editor th')).map((c) => c.textContent + ':' + (c.style.backgroundColor ? '#' + NpColor.hex(c.style.backgroundColor).toLowerCase() : '')).join(' '));
+const shade = async (p, swatch) => {
+  await p.locator('#ctxbar button', { hasText: 'Shading' }).click();
+  if (swatch) await p.locator(`#popover .swatch[title="${swatch}"]`).click();
+  else await p.locator('#popover button', { hasText: 'No color' }).click();
+};
+
+test('Shading colours the caret’s cell or the selected ones, in one Undo step', async ({ app: p }) => {
+  await start(p, NINE);
+  await cellOf(p, 'e').click();
+  await shade(p, '#fff2cc');
+  await expect.poll(() => bgs(p)).toBe('a: b: c: d: e:#fff2cc f: g: h: i:');
+  // a selection from a to e: the rectangle a b / d e
+  await selectCells(p, 'a', 'e');
+  await shade(p, '#d9ead3');
+  await expect.poll(() => bgs(p)).toBe('a:#d9ead3 b:#d9ead3 c: d:#d9ead3 e:#d9ead3 f: g: h: i:');
+  await p.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => bgs(p)).toBe('a: b: c: d: e:#fff2cc f: g: h: i:');
+  await cellOf(p, 'e').click();
+  await shade(p, null);
+  await expect.poll(() => bgs(p)).toBe('a: b: c: d: e: f: g: h: i:');
+  expect(await p.evaluate(() => document.querySelector('#editor table').querySelectorAll('[style]').length)).toBe(0);
+});
+
+test('new rows and columns, merged and split cells take the shading beside them', async ({ app: p }) => {
+  const SH = '<table><tbody><tr><td style="background-color: #fff2cc">a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></tbody></table>';
+  const step = async (at, act) => { await start(p, SH); await cellOf(p, at).click(); await act(); };
+  const tool = (name) => () => p.click(`#ctxbar [aria-label="${name}"]`);
+  await step('a', tool('Insert row below'));
+  await expect.poll(() => bgs(p)).toBe('a:#fff2cc b: :#fff2cc : c: d:');
+  await step('a', tool('Insert column right'));
+  await expect.poll(() => bgs(p)).toBe('a:#fff2cc :#fff2cc b: c: : d:');
+  await step('a', async () => {
+    await p.locator('#ctxbar button', { hasText: 'Split cell' }).click();
+    await p.locator('dialog[open] button', { hasText: /^Split$/ }).click();
+  });
+  await expect.poll(() => bgs(p)).toBe('a:#fff2cc :#fff2cc b: c: d:');
+  await start(p, SH);
+  await selectCells(p, 'a', 'b');
+  await p.locator('#ctxbar button', { hasText: 'Merge cells' }).click();
+  await expect.poll(() => bgs(p)).toBe('ab:#fff2cc c: d:');
+});
+
+test('Borders: all, outside, inside or no lines, shown and printed', async ({ app: p }) => {
+  await start(p, NINE);
+  // the lines each cell shows: top right bottom left, as on screen
+  const lines = (sel) => p.evaluate((sel) => {
+    const t = document.querySelector(sel);
+    const w = (c, s) => parseFloat(getComputedStyle(c)['border' + s + 'Width']) > 0 && getComputedStyle(c)['border' + s + 'Color'] !== 'rgba(0, 0, 0, 0)' && getComputedStyle(c)['border' + s + 'Style'] !== 'hidden';
+    const corner = t.rows[0].cells[0];
+    const mid = t.rows[1].cells[1];
+    // (inside only hides the table's outer edge, over the cells' own: the
+    // collapsed borders' rule, not seen in a cell's computed style)
+    return { cornerTop: w(corner, 'Top'), cornerLeft: w(corner, 'Left'), midRight: w(mid, 'Right'), table: w(t, 'Top'), hidden: getComputedStyle(t).borderTopStyle === 'hidden',
+      dashed: getComputedStyle(mid).borderRightStyle === 'dashed' };
+  }, sel);
+  const pick = async (label) => {
+    await cellOf(p, 'e').click();
+    await p.locator('#ctxbar button', { hasText: 'Borders' }).click();
+    await p.locator('#popover button', { hasText: label }).click();
+  };
+  expect(await lines('#editor table')).toMatchObject({ cornerTop: true, midRight: true });
+  await pick('Outside only');
+  await expect.poll(() => p.evaluate(() => document.querySelector('#editor table').className)).toBe('np-b-outside');
+  expect(await lines('#editor table')).toMatchObject({ midRight: false, table: true });
+  // the box is drawn: the table's edge, not hidden under its cells'
+  expect(await p.evaluate(() => { const t = document.querySelector('#editor table'); const c = t.rows[0].cells[0]; return getComputedStyle(c).borderTopStyle; })).toBe('none');
+  await pick('Inside only');
+  expect(await lines('#editor table')).toMatchObject({ hidden: true, midRight: true });
+  await pick('No lines');
+  // faint guides while writing, none on paper
+  expect(await lines('#editor table')).toMatchObject({ dashed: true, table: false });
+  await p.evaluate(() => { window.print = () => { window.__printed = 1; }; });
+  await p.keyboard.press('ControlOrMeta+p');
+  await p.waitForFunction(() => window.__printed > 0);
+  expect(await lines('#print-sheets table')).toMatchObject({ cornerTop: false, midRight: false, dashed: false, table: false });
+  await p.evaluate(() => document.getElementById('print-sheets').remove());
+  await pick('All lines');
+  await expect.poll(() => p.evaluate(() => document.querySelector('#editor table').hasAttribute('class'))).toBe(false);
+  await p.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => p.evaluate(() => document.querySelector('#editor table').className)).toBe('np-b-none');
+  // kept, and only the known ones
+  await expect(p.locator('#save-status')).toHaveText(/Saved/);
+  await p.reload(); await p.waitForSelector('body.ready');
+  expect(await p.evaluate(() => document.querySelector('#editor table').className)).toBe('np-b-none');
+  expect(await p.evaluate(() => NpSanitize.html('<table class="np-b-inside evil"><tbody><tr><td>x</td></tr></tbody></table>'))).toBe('<table class="np-b-inside"><tbody><tr><td>x</td></tr></tbody></table>');
+});
+
+test('shading and lines go to Word and back; a plain Word table has no lines', async ({ app: p }) => {
+  const out = await p.evaluate(async () => {
+    const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    const root = document.createElement('div');
+    root.innerHTML = '<table class="np-b-inside"><tbody><tr><th>h</th><th style="background-color: #c9daf8">k</th></tr><tr><td style="background-color: #fff2cc">a</td><td>b</td></tr></tbody></table>';
+    const blob = await NpDocx.export(root, { title: 'T', fontCss: 'Arial', size: 11, lineHeight: 1.15, page: 'letter', margins: 'normal', lang: 'en' });
+    const xml = await (await NpZip.read(await blob.arrayBuffer())).text('word/document.xml');
+    const back = document.createElement('div');
+    back.innerHTML = NpSanitize.html((await NpDocx.import(await blob.arrayBuffer())).html);
+    // a Word file of its own: one table with no style (no lines), one shaded with lines on its cells only
+    const doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="' + W + '"><w:body>' +
+      '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p/>' +
+      '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcBorders><w:top w:val="single" w:sz="4"/></w:tcBorders><w:shd w:val="clear" w:color="auto" w:fill="F4CCCC"/></w:tcPr><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr></w:tbl>' +
+      '</w:body></w:document>';
+    const own = NpZip.write([{ name: 'word/document.xml', data: doc }, { name: '[Content_Types].xml', data: '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>' }], 'application/zip');
+    const mine = document.createElement('div');
+    mine.innerHTML = NpSanitize.html((await NpDocx.import(await own.arrayBuffer())).html);
+    return {
+      borders: (xml.match(/<w:tblBorders>.*?<\/w:tblBorders>/) || [''])[0],
+      fills: xml.match(/w:fill="[0-9A-F]{6}"/g),
+      back: back.querySelector('table').outerHTML,
+      mine: Array.from(mine.querySelectorAll('table')).map((t) => t.outerHTML)
+    };
+  });
+  expect(out.borders).toBe('<w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="BFC4CC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="BFC4CC"/></w:tblBorders>');
+  expect(out.fills).toEqual(['w:fill="F2F3F5"', 'w:fill="C9DAF8"', 'w:fill="FFF2CC"']);
+  expect(out.back).toContain('class="np-b-inside"');
+  expect(out.back).toContain('<td style="background-color: rgb(255, 242, 204);"><p>a</p></td>');
+  expect(out.back).toContain('<tr><th><p><strong>h</strong></p></th><th style="background-color: rgb(201, 218, 248);">');
+  expect(out.mine[0]).toMatch(/^<table class="np-b-none">/);
+  expect(out.mine[1]).toMatch(/^<table><tbody><tr><td style="background-color: rgb\(244, 204, 204\);">/);
+});

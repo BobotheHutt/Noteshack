@@ -779,5 +779,12 @@ NpI18n.add({
   "Or drag the line between two columns": "O arrastra la línea entre dos columnas",
   "Width (cm)": "Ancho (cm)",
   "Width (in)": "Ancho (pulg.)",
-  "Column width": "Ancho de columna"
+  "Column width": "Ancho de columna",
+  "Shading": "Sombreado",
+  "Borders": "Bordes",
+  "All lines": "Todas las líneas",
+  "Outside only": "Solo exterior",
+  "Inside only": "Solo interior",
+  "No lines": "Sin líneas",
+  "No color": "Sin color"
 });

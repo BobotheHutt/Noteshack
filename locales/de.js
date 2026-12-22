@@ -779,5 +779,12 @@ NpI18n.add({
   "Or drag the line between two columns": "Oder die Linie zwischen zwei Spalten ziehen",
   "Width (cm)": "Breite (cm)",
   "Width (in)": "Breite (Zoll)",
-  "Column width": "Spaltenbreite"
+  "Column width": "Spaltenbreite",
+  "Shading": "Schattierung",
+  "Borders": "Rahmen",
+  "All lines": "Alle Linien",
+  "Outside only": "Nur außen",
+  "Inside only": "Nur innen",
+  "No lines": "Keine Linien",
+  "No color": "Keine Farbe"
 });
