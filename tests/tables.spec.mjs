@@ -230,7 +230,7 @@ for (const [html, at, cols, rows, want, where] of SPLITS) {
     if (rows) await dlg.locator('#split-rows').fill(String(rows));
     await dlg.locator('button', { hasText: /^Split$/ }).click();
     await expect(dlg).toHaveCount(0);
-    expect(await shape(p)).toBe(want);
+    await expect.poll(() => shape(p)).toBe(want);
     if (!where) return;
     expect(await caret(p)).toEqual(where);
     await expect(p.locator('#editor')).toContainText(at);
@@ -247,7 +247,8 @@ test('merged and split cells save to Word and open again the same', async ({ app
   await p.locator('#ctxbar button', { hasText: 'Split cell' }).click();
   await p.locator('dialog[open] button', { hasText: /^Split$/ }).click();
   const want = 'abde < c < / ^ < f < / g h i _';
-  expect(await shape(p)).toBe(want);
+  // (the dialog's change lands after it closes)
+  await expect.poll(() => shape(p)).toBe(want);
   const word = await p.evaluate(async () => {
     const root = document.createElement('div');
     root.append(document.querySelector('#editor table').cloneNode(true));
