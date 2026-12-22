@@ -312,28 +312,32 @@ test('Column width… sets a column in inches, Even columns puts them back', asy
 });
 
 test('the table tools keep the columns’ widths in step', async ({ app: p }) => {
-  const run = async (at, act) => {
+  // (a dialog's change lands after it closes: wait for the table to have changed)
+  const run = async (at, act, n = 3) => {
     await start(p, W253);
+    const was = await p.evaluate(() => document.querySelector('#editor table').outerHTML);
     await cellOf(p, at).click();
     await act();
+    await expect.poll(() => p.evaluate(() => document.querySelector('#editor table').outerHTML)).not.toBe(was);
+    await expect.poll(() => colWidths(p).then((w) => w && w.length)).toBe(n);
     return colWidths(p);
   };
   const tool = (name) => () => p.click(`#ctxbar [aria-label="${name}"]`);
   // a new column as wide as the one beside it, the rest shrinking to fit
-  near(await run('b', tool('Insert column right')), [15.38, 23.08, 23.08, 38.46]);
-  near(await run('a', tool('Insert column left')), [16.67, 16.67, 25, 41.67]);
+  near(await run('b', tool('Insert column right'), 4), [15.38, 23.08, 23.08, 38.46]);
+  near(await run('a', tool('Insert column left'), 4), [16.67, 16.67, 25, 41.67]);
   // a deleted column's width shared out
-  near(await run('a', tool('Delete column')), [37.5, 62.5]);
+  near(await run('a', tool('Delete column'), 2), [37.5, 62.5]);
   // splitting a cell into two columns halves its column
   near(await run('c', async () => {
     await p.locator('#ctxbar button', { hasText: 'Split cell' }).click();
     await p.locator('dialog[open] button', { hasText: /^Split$/ }).click();
-  }), [20, 30, 25, 25]);
+  }, 4), [20, 30, 25, 25]);
   // merging the last two columns all the way down: one column as wide as both
   near(await run('b', async () => {
     await selectCells(p, 'b', 'f');
     await p.locator('#ctxbar button', { hasText: 'Merge cells' }).click();
-  }), [20, 80]);
+  }, 2), [20, 80]);
   // rows leave them alone
   near(await run('b', tool('Insert row below')), [20, 30, 50]);
 });
