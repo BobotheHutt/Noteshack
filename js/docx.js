@@ -362,7 +362,16 @@
       const margin = (tag === 'UL' || tag === 'OL') ? 0 : parseFloat(el.style && el.style.marginInlineStart) || 0;
       const sub = Object.assign({}, ctx, { align, indent: (ctx.indent || 0) + Math.round(margin * 15), box: el });
       if (/^H[1-6]$/.test(tag)) {
-        out.push(this.para(Array.from(el.childNodes), Object.assign(sub, { pStyle: 'Heading' + tag[1] })));
+        let p = this.para(Array.from(el.childNodes), Object.assign(sub, { pStyle: 'Heading' + tag[1] }));
+        // a heading the contents lists: a bookmark its entry links to
+        const i = this.tocHeads ? this.tocHeads.get(el) : undefined;
+        if (i != null) {
+          const at = p.indexOf('</w:pPr>') >= 0 ? p.indexOf('</w:pPr>') + 8 : 5;
+          p = p.slice(0, at) + '<w:bookmarkStart w:id="' + (900 + i) + '" w:name="_Toc_np' + i + '"/>' + p.slice(at, -6) + '<w:bookmarkEnd w:id="' + (900 + i) + '"/></w:p>';
+        }
+        out.push(p);
+      } else if (tag === 'DIV' && el.classList.contains('np-toc')) {
+        out.push(this.toc());
       } else if (tag === 'P' || tag === 'DIV' || tag === 'LI') {
         if (this.hasBlockChild(el)) this.blocks(el, sub, out);
         else out.push(this.para(Array.from(el.childNodes), sub, el));
@@ -379,6 +388,28 @@
         if (el.classList.contains('page-break')) out.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
         else out.push('<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto"/></w:pBdr></w:pPr></w:p>');
       }
+    }
+
+    // Word's table of contents: its field (TOC, headings 1 to 3, as links),
+    // holding the entries and the pages the app laid them out on, so it
+    // shows at once; Word's Update Table works it out again
+    toc() {
+      const list = this.tocList || [];
+      const nums = Array.isArray(this.opts.tocPages) ? this.opts.tocPages : [];
+      const fld = (t) => '<w:r><w:fldChar w:fldCharType="' + t + '"/></w:r>';
+      const instr = (s) => '<w:r><w:instrText xml:space="preserve">' + s + '</w:instrText></w:r>';
+      const begin = fld('begin') + instr(' TOC \\o "1-3" \\h \\z \\u ') + fld('separate');
+      const tab = '<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="' + this.contentTw + '"/></w:tabs>';
+      let xml = '<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>';
+      if (!list.length) xml += '<w:p>' + begin + fld('end') + '</w:p>';
+      list.forEach((e, i) => {
+        const n = Number.isInteger(nums[i]) ? String(nums[i]) : '';
+        xml += '<w:p><w:pPr><w:pStyle w:val="TOC' + e.level + '"/>' + tab + '</w:pPr>' + (i === 0 ? begin : '') +
+          '<w:hyperlink w:anchor="_Toc_np' + i + '" w:history="1">' + this.textRun(e.text, {}) + '<w:r><w:tab/></w:r>' +
+          fld('begin') + instr(' PAGEREF _Toc_np' + i + ' \\h ') + fld('separate') + '<w:r><w:t>' + n + '</w:t></w:r>' + fld('end') +
+          '</w:hyperlink>' + (i === list.length - 1 ? fld('end') : '') + '</w:p>';
+      });
+      return xml + '</w:sdtContent></w:sdt>';
     }
 
     list(el, ctx, out) {
@@ -508,6 +539,8 @@
         '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>' +
         heading(1, Math.round(sz * 2), 360, 120) + heading(2, Math.round(sz * 1.5), 300, 100) + heading(3, Math.round(sz * 1.25), 240, 80) +
         heading(4, Math.round(sz * 1.1), 200, 60) + heading(5, sz, 200, 60) + heading(6, sz, 200, 60) +
+        [0, 220, 440].map((ind, k) => '<w:style w:type="paragraph" w:styleId="TOC' + (k + 1) + '"><w:name w:val="toc ' + (k + 1) + '"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="39"/><w:unhideWhenUsed/>' +
+          '<w:pPr><w:spacing w:after="100"/>' + (ind ? '<w:ind w:left="' + ind + '"/>' : '') + '</w:pPr></w:style>').join('') +
         '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/><w:rPr><w:color w:val="1155CC"/><w:u w:val="single"/></w:rPr></w:style>' +
         '<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:tblPr><w:tblBorders>' +
         ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((s) => '<w:' + s + ' w:val="single" w:sz="4" w:space="0" w:color="BFC4CC"/>').join('') +
@@ -607,6 +640,11 @@
       try { const info = await imageBytes(img); if (info) wr.images.set(img, info); } catch (e) { /* unreachable image: skipped */ }
     }));
     const body = [];
+    // the headings a table of contents lists
+    if (root.querySelector('div.np-toc')) {
+      wr.tocList = NpToc.entries(root);
+      wr.tocHeads = new Map(wr.tocList.map((e, i) => [e.el, i]));
+    }
     wr.blocks(root, { container: root }, body);
     if (!body.length) body.push('<w:p/>');
 
@@ -1440,19 +1478,55 @@
       return null;
     }
 
+    // A table of contents: Word's TOC field (not a table of figures, \\c
+    // or \\a), from the paragraph it starts in to the one it ends in. Its
+    // text (entries, page numbers as last worked out) is left out: the app
+    // draws its own from the headings.
+    const fieldBits = (p) => Array.from(p.getElementsByTagNameNS(NS.w, '*')).filter((e) => /^(fldChar|instrText|fldSimple)$/.test(e.localName));
+    const isContents = (instr) => /^\s*TOC\b/i.test(instr) && !/\\[ac]\b/.test(instr);
+    // where a paragraph starts one: the fields still open at its end; else null
+    function tocStarts(p) {
+      let depth = 0;
+      let instr = '';
+      let found = false;
+      for (const e of fieldBits(p)) {
+        if (e.localName === 'fldSimple') { if (isContents(attr(e, 'instr') || '')) found = true; continue; }
+        if (e.localName === 'instrText') {
+          instr += e.textContent;
+          if (depth === 1 && isContents(instr)) found = true;
+          continue;
+        }
+        const t = attr(e, 'fldCharType');
+        if (t === 'begin') { depth++; instr = ''; } else if (t === 'end') depth = Math.max(0, depth - 1);
+      }
+      return found ? depth : null;
+    }
+    const openAfter = (p, depth) => {
+      for (const e of fieldBits(p)) {
+        if (e.localName !== 'fldChar') continue;
+        const t = attr(e, 'fldCharType');
+        if (t === 'begin') depth++; else if (t === 'end') depth--;
+      }
+      return Math.max(0, depth);
+    };
+
     async function body(container) {
       const blocks = [];
+      let tocOpen = 0;
       const collect = (el) => {
         for (const c of kids(el)) {
           if (c.localName === 'sdt') collect(kid(c, 'sdtContent') || c);
           else if (c.localName === 'customXml') collect(c);
+          else if (c.localName === 'p' && tocOpen) tocOpen = openAfter(c, tocOpen);
+          else if (c.localName === 'p' && tocStarts(c) != null) { blocks.push({ toc: true }); tocOpen = tocStarts(c); }
           else blocks.push(c);
         }
       };
       collect(container);
       const items = [];
       for (const c of blocks) {
-        if (c.localName === 'p') items.push({ p: await paragraph(c) });
+        if (c.toc) items.push({ toc: true });
+        else if (c.localName === 'p') items.push({ p: await paragraph(c) });
         else if (c.localName === 'tbl') items.push({ table: c });
       }
       const blank = (p) => !p.item && !p.pageBreaks && !/<img/i.test(p.inner) && !p.inner.replace(/<[^>]*>|\s|&nbsp;| /g, '');
@@ -1485,6 +1559,7 @@
       };
       for (const [i, entry] of items.entries()) {
         if (entry.table) { closeTo(0); html += await table(entry.table); continue; }
+        if (entry.toc) { closeTo(0); html += '<div class="np-toc"></div>'; continue; }
         const p = entry.p;
         if (p.breakFirst) { closeTo(0); html += '<hr class="page-break">'; }
         const sp = spacing(i);

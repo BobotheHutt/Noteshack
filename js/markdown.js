@@ -301,13 +301,18 @@
       } else if (tag === 'UL' || tag === 'OL') parts.push(list(node, 0));
       else if (tag === 'TABLE') parts.push(table(node));
       else if (tag === 'HR') parts.push('---');
-      else { const inner = blocks(node); if (inner) parts.push(inner); }
+      else if (tag === 'DIV' && node.classList.contains('np-toc')) {
+        const list = NpToc.entries(top);
+        if (list.length) parts.push(list.map((e) => '  '.repeat(e.level - 1) + '- ' + e.text.replace(/([\\`*_[\]<>#|])/g, '\\$1')).join('\n'));
+      } else { const inner = blocks(node); if (inner) parts.push(inner); }
     }
     flush();
     return parts.join('\n\n');
   }
 
+  let top = null; // the document, whose headings a table of contents lists
   function fromDom(root) {
+    top = root;
     return blocks(root).replace(/\n{3,}/g, '\n\n').trim() + '\n';
   }
 

@@ -54,7 +54,7 @@
   // Kept, with these attributes. Anything not listed is unwrapped (its
   // children stay, the tag goes).
   const TAGS = {
-    P: [], DIV: [], SPAN: [], BR: [], B: [], STRONG: [], I: [], EM: [], U: [], S: [], STRIKE: [],
+    P: [], DIV: ['class'], SPAN: [], BR: [], B: [], STRONG: [], I: [], EM: [], U: [], S: [], STRIKE: [],
     DEL: [], INS: [], SUB: [], SUP: [], MARK: [], CODE: [], PRE: [], BLOCKQUOTE: [], SMALL: [],
     H1: [], H2: [], H3: [], H4: [], H5: [], H6: [],
     UL: ['class'], OL: ['start', 'type', 'class'], LI: ['data-checked'],
@@ -69,6 +69,8 @@
     OL: ['np-plain', 'np-rp', 'np-pp', 'np-outline', 'np-outline-bare'],
     IMG: ['img-left', 'img-center', 'img-right'],
     HR: ['page-break'],
+    // where a table of contents goes (js/toc.js)
+    DIV: ['np-toc'],
     // which of its lines a table shows (js/tables.js)
     TABLE: ['np-b-outside', 'np-b-inside', 'np-b-none']
   };
@@ -201,6 +203,17 @@
           }
           el.replaceWith(cg);
         } else el.remove();
+        continue;
+      }
+
+      // where a table of contents goes: kept empty (its list is drawn from
+      // the headings, js/toc.js); from a page on the web it is nothing
+      if (tag === 'DIV' && el.classList.contains('np-toc')) {
+        if (opts.external) { el.remove(); continue; }
+        const m = el.ownerDocument.createElement('div');
+        m.className = 'np-toc';
+        m.setAttribute('contenteditable', 'false');
+        el.replaceWith(m);
         continue;
       }
 

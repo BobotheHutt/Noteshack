@@ -786,5 +786,8 @@ NpI18n.add({
   "Outside only": "Solo esterno",
   "Inside only": "Solo interno",
   "No lines": "Nessuna linea",
-  "No color": "Nessun colore"
+  "No color": "Nessun colore",
+  "Table of contents": "Sommario",
+  "Contents": "Sommario",
+  "Headings you add will be listed here.": "Qui compariranno i titoli che aggiungi."
 });

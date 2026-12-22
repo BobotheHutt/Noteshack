@@ -27,6 +27,7 @@ and lets you edit and sign PDFs.
   - **Firefox, Safari and phones** do not let websites write to a file on disk, so there each save is a new copy in Downloads; Save as asks which kind of file.
 - **Line and paragraph spacing** on the toolbar, as in Word: line spacing and space before or after the selected paragraphs, or exact points.
 - Page setup per document: font, size, line spacing, space after each paragraph, Letter or A4, portrait or landscape, margins, and a **header, footer and page numbers** ("3", "Page 3" or "Page 3 of 5", in any corner or the middle, top or bottom; optionally not on the first page). They show faintly on the page as you write, print on every page, and go to and from Word files as Word's own headers, footers and page numbers.
+- A **table of contents** (Insert → Table of contents) from headings 1 to 3: it keeps itself up to date as you write, an entry jumps to its heading, printed and in PDFs each entry has its page number, and in Word it is Word's own table of contents.
 - **Printing** (and Export → PDF) lays the document out as pages itself, the same in every browser: paragraphs break between lines, lists number on, tables repeat their header row, a heading never ends a page, and the browser adds nothing of its own (no date or web address)
 - **The app in your language**: English, Spanish, French, German, Portuguese or Italian, chosen in View → App language (or the browser's language, at first). Menus, messages, dates and numbers follow it; each document keeps a language of its own. The translations were written with the help of AI and have not yet been checked by native speakers. Corrections are welcome through Tools → Report a problem.
 - **Report a problem** (Tools): say what went wrong, in the app, with no account; the report is filed on Noteshack's GitHub page, where it is public.
@@ -233,6 +234,7 @@ js/app.js              the editor and the rest of the app
 js/tables.js           tables in a document
 js/picture.js          pictures in a document: selecting, resizing, adding, reading their text
 js/pages.js            a text document laid out as pages for printing: headers, footers, page numbers
+js/toc.js              a table of contents, drawn from the headings
 js/find.js             find and replace
 js/notes.js            welcome, notes at the bottom, Report a problem, Storage, About
 js/store.js            document storage (IndexedDB)

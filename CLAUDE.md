@@ -208,7 +208,21 @@ transparent colour, which would win over the table's edge. Word: `shd`
 both ways (a header cell's own grey F2F3F5 is not read as a colour), and
 the lines from the table's `tblBorders`, its style's, else the default
 table style's (Word's plain table has none; lines only on cells count as
-all). A new file goes into
+all).
+**Table of contents** (v92, `js/toc.js`): the document stores only an
+empty `<div class="np-toc" contenteditable="false">` (checked in
+`sanitize.js`; from a web page it is dropped). The list of headings 1–3
+is drawn in the marker's shadow root, redrawn by a MutationObserver, so
+nothing the app writes enters the document or the browser's Undo
+history; an entry jumps to its heading. Insert puts the marker in
+without `contenteditable` and the drawing adds it (WebKit's insertHTML
+drops it, and its Undo then leaves the block behind). Printing
+(`NpToc.expand` in `pages.js`) turns it into lines with dotted leaders
+and the page each heading fell on, linked; Word gets its own TOC field
+in a contents block, headings bookmarked `_Toc_npN`, page numbers from
+the app's layout (Word's Update Table works them out again); a Word TOC
+field (not a table of figures) opens as the marker. HTML export: links;
+Markdown: an indented list (`tests/toc.spec.mjs`). A new file goes into
 `index.html`, `sw.js`'s list and its release number like the rest.
 
 ## Translation (`js/translate.js`, `worker/index.js`)

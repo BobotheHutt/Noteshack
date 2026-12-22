@@ -4,6 +4,7 @@
    menus · actions · popovers · dialogs · files · sidebar · status · speech ·
    views · boot
    In their own files, each given what it uses by init: tables (tables.js),
+   the table of contents (toc.js),
    pictures (picture.js), find & replace (find.js), and what the app says
    about itself (notes.js: welcome, notes at the bottom, Report a problem,
    Storage, About). The PDF tools are pdf.js. */
@@ -28,7 +29,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.22-91';
+  const APP_VERSION = '2026.12.22-92';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -148,6 +149,7 @@
   // Each is given the app's parts it uses (functions, and getters for what
   // changes); set up before anything below runs.
   NpTables.init({ editor, exec, caretTo, closestInEditor, selectNode, replaceUndoable, updateCtxBar, uid, clamp, $$ });
+  NpToc.init({ editor, caretTo });
   NpPicture.init({ $, editor, workspace, exec, afterEdit, selectNode, replaceUndoable, updateCtxBar, restoreSelection, currentRange, promptDialog, toast, escapeHtml, uid, clamp });
   NpFind.init({ $, editor, afterEdit, saveNow, selectionInEditor, textIndex, scrollRangeIntoView, hasHighlights, toast, debounce, fmtNum, mod, savedRange: () => savedRange });
   NpNotes.init({ el, dialog, toast, backupAll, leaveCurrent, APP_VERSION, docs: () => docs });
@@ -1799,6 +1801,19 @@
     insertRule('page-break');
   }
 
+  // a table of contents (js/toc.js), with a title of its own to change
+  // (made not editable once in place: WebKit's insertHTML drops that, and
+  // its Undo then leaves the block behind)
+  function insertToc() {
+    const tok = uid();
+    // after the text of the caret's line, not joined onto it
+    const block = closestInEditor('p, h1, h2, h3, h4, h5, h6, li, div');
+    const lead = block && block.textContent.trim() ? '<p><br></p>' : '';
+    exec('insertHTML', lead + '<p><strong>' + escapeHtml(_('Contents')) + '</strong></p><div class="np-toc"></div><p data-np-t="' + tok + '"><br></p>');
+    const p = editor.querySelector('[data-np-t="' + tok + '"]');
+    if (p) { p.removeAttribute('data-np-t'); caretTo(p); }
+  }
+
   function insertDate() {
     exec('insertText', new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }));
   }
@@ -2057,6 +2072,7 @@
     link: () => linkDialog(closestInEditor('a[href]')),
     checklist: toggleChecklist,
     'page-break': insertPageBreak,
+    toc: insertToc,
     hr: () => insertRule(''),
     date: insertDate,
     symbols: (arg, btn) => symbolPicker(btn),
@@ -2728,8 +2744,19 @@
       'img{max-width:100%;height:auto}img.img-center{display:block;margin:.5em auto}img.img-left{float:left;margin:.2em 1em .5em 0}img.img-right{float:right;margin:.2em 0 .5em 1em}',
       'ul.checklist{list-style:none;padding-inline-start:.2em}ul.checklist>li::before{content:"☐ "}ul.checklist>li[data-checked="true"]::before{content:"☑ "}ul.checklist>li[data-checked="true"]{text-decoration:line-through;color:#6b7280}',
       'hr{border:0;border-top:1px solid #c9ced6;margin:1em 0}hr.page-break{border:0;break-after:page;margin:0}',
-      'a{color:#1155cc}'
+      'a{color:#1155cc}',
+      'p.np-toc-line{margin:0 0 .15em}p.np-toc-l2{padding-inline-start:1.5em}p.np-toc-l3{padding-inline-start:3em}'
     ].join('\n');
+  }
+
+  // a web page's table of contents: links to its headings
+  function withContents(html) {
+    if (!/class="np-toc"/.test(html)) return html;
+    const box = document.createElement('div');
+    box.innerHTML = html;
+    NpToc.expand(box);
+    box.querySelectorAll('.np-toc-dots, .np-toc-n').forEach((n) => n.remove());
+    return box.innerHTML;
   }
 
   /* ----- saving to files: Save and Save as ----- */
@@ -2806,10 +2833,10 @@
     if (kind === 'md') return out(new Blob([NpMarkdown.fromDom(editor)], { type: 'text/markdown;charset=utf-8' }));
     if (kind === 'html') {
       return out(new Blob(['<!DOCTYPE html>\n<html lang="' + docLang(doc) + '"' + (NpLang.isRtl(docLang(doc)) ? ' dir="rtl"' : '') + '>\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>' + escapeHtml(name) +
-        '</title>\n<style>\n' + exportCss() + '\n</style>\n</head>\n<body>\n<article>' + unmarked(serialize()) + '</article>\n</body>\n</html>\n'], { type: 'text/html;charset=utf-8' }));
+        '</title>\n<style>\n' + exportCss() + '\n</style>\n</head>\n<body>\n<article>' + withContents(unmarked(serialize())) + '</article>\n</body>\n</html>\n'], { type: 'text/html;charset=utf-8' }));
     }
     const s = docSettings();
-    return out(await NpDocx.export(editor, { title: name, fontCss: fontByKey(s.font).css, size: s.size, lineHeight: s.lineHeight, spaceAfter: s.spaceAfter, page: s.paper, landscape: s.orientation === 'landscape', margins: s.margins, marginsIn: s.marginsIn, header: s.header, footer: s.footer, numbers: s.numbers, firstOff: s.firstOff, lang: docLang(doc) }));
+    return out(await NpDocx.export(editor, { title: name, fontCss: fontByKey(s.font).css, size: s.size, lineHeight: s.lineHeight, spaceAfter: s.spaceAfter, page: s.paper, landscape: s.orientation === 'landscape', margins: s.margins, marginsIn: s.marginsIn, header: s.header, footer: s.footer, numbers: s.numbers, firstOff: s.firstOff, lang: docLang(doc), tocPages: await tocPages() }));
   }
 
   // A PDF's words as paragraphs, page by page: [[{ tag, runs: [{ text, bold }] }]].
@@ -3003,14 +3030,28 @@
   // A text document prints as pages the app lays out (js/pages.js): with
   // its header, footer and page numbers, the same in every browser, and
   // none of the browser's own (the date, the web address).
-  async function printDoc() {
-    hideImageFrame();
-    closeFind(false);
+  function layoutPages() {
     const s = docSettings();
-    await NpPages.layout(serialize(), {
+    return NpPages.layout(serialize(), {
       settings: s, paper: paperOf(s), margins: marginCss(s), font: fontByKey(s.font).css,
       size: (+s.size || 12) + 'pt', lineHeight: +s.lineHeight || 1.5, after: (+s.spaceAfter || 0) + 'pt', lang: editor.lang, dir: editor.dir
     });
+  }
+
+  // the page each listed heading falls on, as printed (Word's contents field shows them)
+  async function tocPages() {
+    if (!editor.querySelector('div.np-toc')) return null;
+    const root = await layoutPages();
+    // (the first contents' lines: one per listed heading)
+    const nums = Array.from(root.querySelectorAll('.np-toc-n')).slice(0, NpToc.entries(editor).length).map((n) => +n.textContent || null);
+    root.remove();
+    return nums;
+  }
+
+  async function printDoc() {
+    hideImageFrame();
+    closeFind(false);
+    await layoutPages();
     const done = () => {
       document.body.classList.remove('printing-sheets');
       const pages = $('#print-sheets');

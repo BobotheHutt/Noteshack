@@ -227,6 +227,8 @@
       if (!loose) { loose = document.createElement('p'); src.insertBefore(loose, n); }
       loose.append(n);
     }
+    // a table of contents as lines of its own, numbered once laid out
+    if (window.NpToc) NpToc.expand(src);
 
     const pages = [];
     let body = null;
@@ -287,6 +289,13 @@
       newPage();
     }
     if (pages.length > 1 && !body.childNodes.length) { pages.pop().remove(); }
+
+    // the contents' page numbers
+    for (const n of root.querySelectorAll('.np-toc-n')) {
+      const h = root.querySelector('[id="' + n.parentNode.getAttribute('href').slice(1) + '"]');
+      const pg = h && h.closest('.np-sheet');
+      n.textContent = pg ? String(pages.indexOf(pg) + 1) : '';
+    }
 
     // headers, footers and numbers, now the count is known
     const s = opts.settings || {};

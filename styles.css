@@ -622,6 +622,15 @@ body.view-full .editor { min-height: calc(100vh - 160px); padding: 40px 48px 120
   min-width: 2em;
 }
 .editor th { background: var(--paper-muted); font-weight: 650; }
+/* a table of contents: the editor draws it in the marker (js/toc.js);
+   printed, a line per heading with dotted leaders to its page number */
+.editor div.np-toc { min-height: 1.5em; cursor: default; }
+.editor p.np-toc-line { margin: 0 0 .15em; }
+.editor p.np-toc-l2 { padding-inline-start: 1.5em; }
+.editor p.np-toc-l3 { padding-inline-start: 3em; }
+.editor p.np-toc-line > a { display: flex; align-items: baseline; color: inherit; text-decoration: none; }
+.editor .np-toc-dots { flex: 1; min-width: 1em; margin: 0 .3em; border-bottom: 1.5px dotted currentColor; opacity: .55; }
+.editor .np-toc-n { font-variant-numeric: tabular-nums; }
 /* a table's lines: outside only, inside only (the outer edge hidden), or
    none (faint guides while writing, nothing on paper) */
 .editor table.np-b-outside { border: 1px solid var(--paper-line); }
