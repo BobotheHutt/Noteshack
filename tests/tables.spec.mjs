@@ -262,3 +262,128 @@ test('merged and split cells save to Word and open again the same', async ({ app
   });
   expect(word).toBe(want);
 });
+
+/* ----- column widths ----- */
+
+const colWidths = (p) => p.evaluate(() => NpTables.widths(document.querySelector('#editor table')));
+const near = (got, want) => { expect(got).not.toBeNull(); expect(got.length).toBe(want.length); got.forEach((v, i) => expect(Math.abs(v - want[i])).toBeLessThan(0.6)); };
+const W253 = '<table><colgroup><col style="width: 20%"><col style="width: 30%"><col style="width: 50%"></colgroup><tbody><tr><td>a</td><td>b</td><td>c</td></tr><tr><td>d</td><td>e</td><td>f</td></tr></tbody></table>';
+
+test('dragging the line between two columns moves it, in one Undo step', async ({ app: p }) => {
+  await start(p, NINE);
+  const a = await cellOf(p, 'a').boundingBox();
+  const t = await p.locator('#editor table').boundingBox();
+  await p.mouse.move(a.x + a.width, a.y + a.height / 2);
+  await expect(p.locator('#editor')).toHaveClass(/np-col-resize/);
+  await p.mouse.down();
+  await p.mouse.move(a.x + a.width + t.width * 0.2, a.y + a.height / 2, { steps: 5 });
+  await p.mouse.up();
+  near(await colWidths(p), [53.33, 13.33, 33.33]);
+  await expect(p.locator('#editor')).toHaveText(/abcdefghi/);
+  // never past the next column's own width
+  await p.mouse.move(a.x + a.width + t.width * 0.2, a.y + a.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(t.x + t.width - 2, a.y + a.height / 2, { steps: 5 });
+  await p.mouse.up();
+  near(await colWidths(p), [63.67, 3, 33.33]);
+  await p.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => colWidths(p).then((w) => w && Math.round(w[0]))).toBe(53);
+  await p.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => colWidths(p)).toBeNull();
+});
+
+test('Column width… sets a column in inches, Even columns puts them back', async ({ app: p }) => {
+  await start(p, NINE);
+  await cellOf(p, 'b').click();
+  await expect(p.locator('#ctxbar button', { hasText: 'Even columns' })).toBeDisabled();
+  await p.locator('#ctxbar button', { hasText: 'Column width' }).click();
+  const dlg = p.locator('dialog[open]');
+  // Letter, 1 inch margins: 6.5 inches of text, a third each
+  await expect(dlg.locator('#col-width')).toHaveValue('2.17');
+  await dlg.locator('#col-width').fill('1.3');
+  await dlg.locator('button', { hasText: 'Apply' }).click();
+  await expect.poll(() => colWidths(p)).not.toBeNull();
+  near(await colWidths(p), [40, 20, 40]);
+  await cellOf(p, 'b').click();
+  await p.locator('#ctxbar button', { hasText: 'Even columns' }).click();
+  await expect.poll(() => colWidths(p)).toBeNull();
+  await p.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => colWidths(p).then((w) => w && Math.round(w[1]))).toBe(20);
+});
+
+test('the table tools keep the columns’ widths in step', async ({ app: p }) => {
+  const run = async (at, act) => {
+    await start(p, W253);
+    await cellOf(p, at).click();
+    await act();
+    return colWidths(p);
+  };
+  const tool = (name) => () => p.click(`#ctxbar [aria-label="${name}"]`);
+  // a new column as wide as the one beside it, the rest shrinking to fit
+  near(await run('b', tool('Insert column right')), [15.38, 23.08, 23.08, 38.46]);
+  near(await run('a', tool('Insert column left')), [16.67, 16.67, 25, 41.67]);
+  // a deleted column's width shared out
+  near(await run('a', tool('Delete column')), [37.5, 62.5]);
+  // splitting a cell into two columns halves its column
+  near(await run('c', async () => {
+    await p.locator('#ctxbar button', { hasText: 'Split cell' }).click();
+    await p.locator('dialog[open] button', { hasText: /^Split$/ }).click();
+  }), [20, 30, 25, 25]);
+  // merging the last two columns all the way down: one column as wide as both
+  near(await run('b', async () => {
+    await selectCells(p, 'b', 'f');
+    await p.locator('#ctxbar button', { hasText: 'Merge cells' }).click();
+  }), [20, 80]);
+  // rows leave them alone
+  near(await run('b', tool('Insert row below')), [20, 30, 50]);
+});
+
+test('column widths are kept, checked when stored, and go to Word and back', async ({ app: p }) => {
+  await start(p, W253);
+  await expect(p.locator('#save-status')).toHaveText(/Saved/);
+  await p.reload(); await p.waitForSelector('body.ready');
+  near(await colWidths(p), [20, 30, 50]);
+  const clean = await p.evaluate(() => {
+    const one = (h) => { const d = document.createElement('div'); d.innerHTML = NpSanitize.html(h); return NpTables.widths(d.querySelector('table')); };
+    const body = '<tbody><tr><td>a</td><td>b</td></tr></tbody></table>';
+    return {
+      pixels: one('<table><colgroup><col style="width: 50px"><col style="width: 80px"></colgroup>' + body),
+      tooMany: one('<table><colgroup><col style="width: 20%"><col style="width: 30%"><col style="width: 50%"></colgroup>' + body),
+      sum: one('<table><colgroup><col style="width: 10%"><col style="width: 30%"></colgroup>' + body),
+      tiny: one('<table><colgroup><col style="width: 0.1%"><col style="width: 99.9%"></colgroup>' + body),
+      pasted: (() => { const d = document.createElement('div'); d.innerHTML = NpSanitize.html('<table><colgroup><col style="width: 25%"><col style="width: 75%"></colgroup>' + body, { external: true }); return NpTables.widths(d.querySelector('table')); })()
+    };
+  });
+  expect(clean.pixels).toBeNull();
+  expect(clean.tooMany).toBeNull();
+  expect(clean.sum).toEqual([25, 75]);
+  expect(clean.tiny).toEqual([3, 97]);
+  expect(clean.pasted).toBeNull();
+  // Word: the grid's columns and each cell's width, as shares of 6.5 inches
+  const out = await p.evaluate(async () => {
+    const root = document.createElement('div');
+    root.append(document.querySelector('#editor table').cloneNode(true));
+    const blob = await NpDocx.export(root, { title: 'T', fontCss: 'Arial', size: 11, lineHeight: 1.15, page: 'letter', margins: 'normal', lang: 'en' });
+    const zip = await NpZip.read(await blob.arrayBuffer());
+    const xml = await zip.text('word/document.xml');
+    const back = document.createElement('div');
+    back.innerHTML = NpSanitize.html((await NpDocx.import(await blob.arrayBuffer())).html);
+    return { grid: xml.match(/<w:gridCol w:w="\d+"\/>/g), back: NpTables.widths(back.querySelector('table')) };
+  });
+  expect(out.grid).toEqual(['<w:gridCol w:w="1872"/>', '<w:gridCol w:w="2808"/>', '<w:gridCol w:w="4680"/>']);
+  near(out.back, [20, 30, 50]);
+});
+
+test('a table split across printed pages keeps its widths on each', async ({ app: p }) => {
+  const rows = Array.from({ length: 70 }, (_, i) => '<tr><td>' + i + '</td><td>row ' + i + '</td></tr>').join('');
+  await start(p, '<table><colgroup><col style="width: 15%"><col style="width: 85%"></colgroup><tbody>' + rows + '</tbody></table>');
+  await p.evaluate(() => { window.print = () => { window.__printed = 1; }; });
+  await p.keyboard.press('ControlOrMeta+p');
+  await p.waitForFunction(() => window.__printed > 0);
+  const pieces = await p.evaluate(() => Array.from(document.querySelectorAll('#print-sheets table')).map((t) => {
+    const c = t.rows[0].cells;
+    return Math.round(c[0].getBoundingClientRect().width / t.getBoundingClientRect().width * 100);
+  }));
+  expect(pieces.length).toBeGreaterThan(1);
+  for (const x of pieces) expect(x).toBe(15);
+});

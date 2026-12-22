@@ -622,6 +622,8 @@ body.view-full .editor { min-height: calc(100vh - 160px); padding: 40px 48px 120
   min-width: 2em;
 }
 .editor th { background: var(--paper-muted); font-weight: 650; }
+/* over the line between two columns, and while dragging it */
+.editor.np-col-resize, .editor.np-col-resize * { cursor: col-resize; }
 .editor img { max-width: 100%; height: auto; vertical-align: bottom; cursor: default; }
 .editor img.img-center { display: block; margin: 0.5em auto; }
 .editor img.img-left { float: left; margin: 0.2em 1em 0.5em 0; }

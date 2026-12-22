@@ -773,5 +773,11 @@ NpI18n.add({
   "Split": "Dividir",
   "Columns": "Colunas",
   "Rows": "Linhas",
-  "Select across the cells to merge": "Selecione as células que deseja mesclar"
+  "Select across the cells to merge": "Selecione as células que deseja mesclar",
+  "Column width…": "Largura da coluna…",
+  "Even columns": "Colunas iguais",
+  "Or drag the line between two columns": "Ou arraste a linha entre duas colunas",
+  "Width (cm)": "Largura (cm)",
+  "Width (in)": "Largura (pol.)",
+  "Column width": "Largura da coluna"
 });

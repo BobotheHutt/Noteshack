@@ -49,7 +49,7 @@
   const DROP = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'LINK', 'META', 'TITLE', 'HEAD',
     'NOSCRIPT', 'TEMPLATE', 'SVG', 'MATH', 'FORM', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'OPTION',
     'CANVAS', 'VIDEO', 'AUDIO', 'SOURCE', 'TRACK', 'FRAME', 'FRAMESET', 'APPLET', 'BASE', 'PARAM',
-    'DIALOG', 'MAP', 'AREA', 'PICTURE', 'COLGROUP', 'COL', 'XML']);
+    'DIALOG', 'MAP', 'AREA', 'PICTURE', 'XML']);
 
   // Kept, with these attributes. Anything not listed is unwrapped (its
   // children stay, the tag goes).
@@ -185,6 +185,22 @@
       let el = node;
       let tag = el.tagName.toUpperCase();
       if (DROP.has(tag) || el.namespaceURI !== 'http://www.w3.org/1999/xhtml') { el.remove(); continue; }
+      // a table's column widths (its own, or from a Word file): only as
+      // percentages, one col each, checked against the table's grid below;
+      // a page's from the web are sized for that page, so they go
+      if (tag === 'COLGROUP' || tag === 'COL') {
+        if (tag === 'COLGROUP' && !opts.external && parent.tagName === 'TABLE') {
+          const cg = el.ownerDocument.createElement('colgroup');
+          for (const c of Array.from(el.children)) {
+            const m = c.tagName === 'COL' && !c.hasAttribute('span') && /^\s*(\d+(?:\.\d+)?)%\s*$/.exec(c.style.width || '');
+            const col = el.ownerDocument.createElement('col');
+            col.style.width = m ? m[1] + '%' : '0%';
+            cg.append(col);
+          }
+          el.replaceWith(cg);
+        } else el.remove();
+        continue;
+      }
 
       if (tag === 'FONT') {
         const color = el.getAttribute('color');
@@ -253,6 +269,11 @@
     const doc = new DOMParser().parseFromString('<!doctype html><html><body>' + handlersOut(String(input || '')), 'text/html');
     const body = doc.body;
     clean(body, opts, false);
+    // widths that do not fit the table's columns go (even columns)
+    for (const t of body.querySelectorAll('table')) {
+      if (window.NpTables) NpTables.fitCols(t);
+      else for (const cg of t.querySelectorAll(':scope > colgroup')) cg.remove();
+    }
     if (opts.external) dropBlockWhitespace(body);
     return body.innerHTML;
   }

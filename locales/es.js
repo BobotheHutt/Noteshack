@@ -773,5 +773,11 @@ NpI18n.add({
   "Split": "Dividir",
   "Columns": "Columnas",
   "Rows": "Filas",
-  "Select across the cells to merge": "Selecciona las celdas que quieres combinar"
+  "Select across the cells to merge": "Selecciona las celdas que quieres combinar",
+  "Column width…": "Ancho de columna…",
+  "Even columns": "Columnas iguales",
+  "Or drag the line between two columns": "O arrastra la línea entre dos columnas",
+  "Width (cm)": "Ancho (cm)",
+  "Width (in)": "Ancho (pulg.)",
+  "Column width": "Ancho de columna"
 });

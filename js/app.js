@@ -28,7 +28,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.22-89';
+  const APP_VERSION = '2026.12.22-90';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -1912,6 +1912,8 @@
           ctxButton('delCol', _('Delete column'), () => tableOp('del-col')),
           el('button', { class: 'ctx-btn text', type: 'button', disabled: !NpTables.canMerge(), title: _('Select across the cells to merge'), onclick: () => tableOp('merge') }, _('Merge cells')),
           el('button', { class: 'ctx-btn text', type: 'button', onclick: () => splitDialog(cell) }, _('Split cell…')),
+          el('button', { class: 'ctx-btn text', type: 'button', title: _('Or drag the line between two columns'), onclick: () => widthDialog(cell) }, _('Column width…')),
+          el('button', { class: 'ctx-btn text', type: 'button', disabled: !NpTables.widths(cell.closest('table')), onclick: () => tableOp('even') }, _('Even columns')),
           el('span', { class: 'tb-sep' }),
           ctxButton('header', _('Header row on or off'), () => tableOp('header'), { class: 'ctx-btn' + (cell.closest('table').rows[0] && cell.closest('table').rows[0].cells[0] && cell.closest('table').rows[0].cells[0].tagName === 'TH' ? ' on' : '') }),
           el('span', { class: 'tb-sep' }),
@@ -2276,7 +2278,38 @@
     const v = await dialog({ title: _('Split cell'), body, actions: [{ label: _('Cancel'), value: '' }, { label: _('Split'), value: 'ok', primary: true }] });
     if (v !== 'ok' || !cell.isConnected) return;
     const n = (input) => clamp(Math.round(+input.value) || 1, 1, 20);
-    tableOp('split', n(cols), n(rows), cell);
+    tableOp('split', { cols: n(cols), rows: n(rows), cell });
+  }
+
+  /* ----- a table column's width ----- */
+
+  // The width of the text between the page's margins, in inches
+  function textWidthIn(s) {
+    const inch = (v) => (/mm$/.test(v) ? parseFloat(v) / 25.4 : parseFloat(v)) || 0;
+    const m = marginCss(s).split(' ').map(inch);
+    const [right, left] = m.length === 4 ? [m[1], m[3]] : [m[0], m[0]];
+    return Math.max(1, inch(paperOf(s).w) - left - right);
+  }
+
+  // The width of the cell's column (all it spans), in inches, or
+  // centimetres on A4; the other columns share the rest of the table.
+  async function widthDialog(cell) {
+    const table = cell.closest('table');
+    if (!table || !NpTables.grid(table).cols || NpTables.grid(table).cols < 2) return;
+    const s = docSettings();
+    const cm = s.paper === 'a4';
+    // the table's width: the text's, or less inside a cell or a quote
+    const px = (n, k) => parseFloat(getComputedStyle(n)[k]) || 0;
+    const inner = px(editor, 'width') - (getComputedStyle(editor).boxSizing === 'border-box' ? px(editor, 'paddingLeft') + px(editor, 'paddingRight') : 0);
+    const tableIn = textWidthIn(s) * (inner > 0 ? Math.min(1, px(table, 'width') / inner) : 1);
+    const unit = cm ? 2.54 : 1;
+    const now = NpTables.cellShare(cell) / 100 * tableIn * unit;
+    const input = el('input', { class: 'input', id: 'col-width', type: 'number', min: cm ? 0.5 : 0.2, max: Math.floor(tableIn * unit * 100) / 100, step: cm ? 0.1 : 0.05, value: String(Math.round(now * 100) / 100) });
+    const body = el('label', { class: 'field' }, el('span', {}, cm ? _('Width (cm)') : _('Width (in)')), input);
+    const v = await dialog({ title: _('Column width'), body, actions: [{ label: _('Cancel'), value: '' }, { label: _('Apply'), value: 'ok', primary: true }] });
+    const want = parseFloat(input.value);
+    if (v !== 'ok' || !cell.isConnected || !(want > 0)) return;
+    tableOp('width', { cell, pct: want / unit / tableIn * 100 });
   }
 
   /* ----- line and paragraph spacing ----- */

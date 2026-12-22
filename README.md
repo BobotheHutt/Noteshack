@@ -12,7 +12,7 @@ and lets you edit and sign PDFs.
 - Bold, italic, underline, strikethrough, superscript, subscript, inline code
 - Any font size and font for selected text, a text color and highlight palette
 - Alignment, indent, links, horizontal lines, page breaks, special characters
-- Tables: insert from a size grid, add or delete rows and columns, merge and split cells (as Word does), header row, Tab between cells
+- Tables: insert from a size grid, add or delete rows and columns, merge and split cells (as Word does), column widths (drag the line between columns, or set one exactly), header row, Tab between cells
 - Images: insert, paste or drag in; resize by dragging or by preset; center or wrap text; alt text; **Read text** puts the words in a picture (a pasted screenshot, a photo of a page) into the document below it, read on your computer like a scan (dark mode and coloured bars too)
 - **Markdown shortcuts** while you type: `#` heading, `-` bullet, `1.` numbers, `[ ]` checklist, `>` quote, ```` ``` ```` code, `---` line
 

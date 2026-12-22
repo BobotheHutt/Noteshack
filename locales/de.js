@@ -773,5 +773,11 @@ NpI18n.add({
   "Split": "Teilen",
   "Columns": "Spalten",
   "Rows": "Zeilen",
-  "Select across the cells to merge": "Markieren Sie die Zellen, die verbunden werden sollen"
+  "Select across the cells to merge": "Markieren Sie die Zellen, die verbunden werden sollen",
+  "Column width…": "Spaltenbreite…",
+  "Even columns": "Gleich breite Spalten",
+  "Or drag the line between two columns": "Oder die Linie zwischen zwei Spalten ziehen",
+  "Width (cm)": "Breite (cm)",
+  "Width (in)": "Breite (Zoll)",
+  "Column width": "Spaltenbreite"
 });

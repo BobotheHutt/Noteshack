@@ -447,9 +447,12 @@
       // spanning rows covers a place below where it starts, Word marks it merged
       const { rows, at: grid, cols: n } = NpTables.grid(el);
       const cols = Math.max(1, n);
-      const colW = Math.floor(this.contentTw / cols);
-      let xml = '<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/>' + (this.rtl ? '<w:bidiVisual/>' : '') + '<w:tblW w:w="' + colW * cols + '" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>';
-      for (let i = 0; i < cols; i++) xml += '<w:gridCol w:w="' + colW + '"/>';
+      // the columns' widths (twips) from the table's own, as shares of the text's width
+      const share = n ? NpTables.widthsOr(el) : [100];
+      const colWs = share.map((p) => Math.floor(this.contentTw * p / 100));
+      const spanW = (c, span) => colWs.slice(c, c + span).reduce((a, b) => a + b, 0);
+      let xml = '<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/>' + (this.rtl ? '<w:bidiVisual/>' : '') + '<w:tblW w:w="' + spanW(0, cols) + '" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>';
+      for (let i = 0; i < cols; i++) xml += '<w:gridCol w:w="' + colWs[i] + '"/>';
       xml += '</w:tblGrid>';
       rows.forEach((r, ri) => {
         const header = r.cells.length && Array.from(r.cells).every((c) => c.tagName === 'TH');
@@ -462,7 +465,7 @@
           const span = at ? at.cs : 1;
           const merge = at && at.rs > 1 ? (top ? '<w:vMerge w:val="restart"/>' : '<w:vMerge/>') : '';
           const th = !!at && at.cell.tagName === 'TH';
-          const tcPr = '<w:tcPr><w:tcW w:w="' + colW * span + '" w:type="dxa"/>' + (span > 1 ? '<w:gridSpan w:val="' + span + '"/>' : '') + merge +
+          const tcPr = '<w:tcPr><w:tcW w:w="' + spanW(c, span) + '" w:type="dxa"/>' + (span > 1 ? '<w:gridSpan w:val="' + span + '"/>' : '') + merge +
             (th ? '<w:shd w:val="clear" w:color="auto" w:fill="F2F3F5"/>' : '') + '</w:tcPr>';
           // a place a cell above covers, or a row shorter than the rest: an empty cell
           if (!at || !top) { xml += '<w:tc>' + tcPr + '<w:p/></w:tc>'; continue; }
@@ -1324,7 +1327,11 @@
         rows.push(row);
         first = false;
       }
-      let html = '<table><tbody>';
+      // Word's columns, as shares of the table (checked against its grid when the document is cleaned)
+      const gridW = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => tw(g, 'w') || 0);
+      const total = gridW.reduce((a, b) => a + b, 0);
+      let html = '<table>' + (gridW.length > 1 && total > 0 && gridW.every((x) => x > 0)
+        ? '<colgroup>' + gridW.map((x) => '<col style="width: ' + Math.round(x / total * 10000) / 100 + '%">').join('') + '</colgroup>' : '') + '<tbody>';
       for (const row of rows) {
         html += '<tr>';
         for (const c of row) {

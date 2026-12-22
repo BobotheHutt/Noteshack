@@ -1,6 +1,6 @@
 /* Noteshack — tables in a document: inserting one, rows and columns added
-   and removed, cells merged and split (each one step of Undo), Tab from
-   cell to cell. Cells may
+   and removed, cells merged and split, column widths dragged or set (each
+   one step of Undo), Tab from cell to cell. Cells may
    span rows and columns (from Word, or pasted): every change is worked out
    on the table's grid, never from a cell's place in its row.
    NpTables.grid(table) is also how the Word and Markdown exports read a
@@ -43,6 +43,47 @@
   // the cells covering a row (or a column), each once
   const inRow = (g, r) => [...new Set(g.at[r].filter(Boolean))];
   const inCol = (g, c) => [...new Set(g.at.map((a) => a[c]).filter(Boolean))];
+
+  /* ----- column widths ----- */
+
+  // A table's column widths: a colgroup first in it, one col per grid
+  // column, each a percentage of the table's width (so a table keeps its
+  // shape when the page turns or its margins change). None: even columns.
+  // setWidths is the one way they are written (js/sanitize.js checks a
+  // stored table through it too): as many as the grid's columns, each at
+  // least MIN_W, adding up to 100; even ones are left out.
+  const MIN_W = 3;
+  function widths(table) {
+    const cg = Array.from(table.children).find((x) => x.tagName === 'COLGROUP');
+    return cg ? Array.from(cg.children).map((c) => parseFloat(c.style.width)) : null;
+  }
+  const evenOf = (n) => Array.from({ length: n }, () => 100 / n);
+  const widthsOr = (table) => widths(table) || evenOf(grid(table).cols);
+  function setWidths(table, w) {
+    for (const cg of Array.from(table.children).filter((x) => x.tagName === 'COLGROUP')) cg.remove();
+    const n = grid(table).cols;
+    if (!w || w.length !== n || n < 2 || !w.every((v) => Number.isFinite(v) && v > 0)) return;
+    // to 100 in all, a narrow one held at MIN_W and the others sharing the rest as they were
+    let v = w.slice();
+    const fixed = new Set();
+    for (let again = true; again;) {
+      const free = v.reduce((t, x, i) => (fixed.has(i) ? t : t + x), 0);
+      const room = 100 - MIN_W * fixed.size;
+      v = v.map((x, i) => (fixed.has(i) ? MIN_W : x / free * room));
+      again = false;
+      v.forEach((x, i) => { if (!fixed.has(i) && x < MIN_W) { fixed.add(i); again = true; } });
+    }
+    if (v.every((x) => Math.abs(x - 100 / n) < 0.05)) return;
+    const doc = table.ownerDocument;
+    const cg = doc.createElement('colgroup');
+    for (const x of v) {
+      const col = doc.createElement('col');
+      col.style.width = Math.round(x * 100) / 100 + '%';
+      cg.append(col);
+    }
+    table.insertBefore(cg, table.firstChild);
+  }
+  const fitCols = (table) => setWidths(table, widths(table));
 
   function setSpan(cell, name, n) {
     if (n > 1) cell.setAttribute(name, n); else cell.removeAttribute(name);
@@ -121,7 +162,9 @@
 
   // A new column before grid column C: a cell spanning across that line
   // grows by one column; every other row gets an empty cell there.
-  function addCol(table, C) {
+  function addCol(table, C, ref) {
+    const w = widths(table);
+    if (w) setWidths(table, null);
     const g = grid(table);
     const grown = new Set();
     g.rows.forEach((tr, r) => {
@@ -134,14 +177,18 @@
       const beside = at || g.at[r][C - 1];
       placeCell(g, r, newCell(beside && beside.cell.tagName === 'TH' ? 'th' : 'td'), C);
     });
+    if (w) { w.splice(C, 0, w[clamp(ref, 0, w.length - 1)]); setWidths(table, w); }
   }
 
   // Grid column C taken out: a cell wider than it loses a column; the rest go.
   function removeCol(table, C) {
+    const w = widths(table);
+    if (w) setWidths(table, null);
     const g = grid(table);
     for (const e of inCol(g, C)) {
       if (e.cs > 1) setSpan(e.cell, 'colspan', e.cs - 1); else e.cell.remove();
     }
+    if (w) { w.splice(C, 1); setWidths(table, w); }
   }
 
   // Rows and columns no cell starts in any more (a merge took them over)
@@ -154,12 +201,17 @@
       g.rows[r].remove();
       g = grid(table);
     }
+    const w = widthsOr(table);
+    setWidths(table, null);
     for (let g = grid(table), c = g.cols - 1; c >= 0; c--) {
       const covering = inCol(g, c);
       if (!covering.length || covering.some((e) => e.c === c)) continue;
       for (const e of covering) setSpan(e.cell, 'colspan', e.cs - 1);
+      if (c > 0) w[c - 1] += w[c];
+      w.splice(c, 1);
       g = grid(table);
     }
+    setWidths(table, w);
   }
 
   // The cells of this table the selection reaches, as grid places: the
@@ -252,7 +304,12 @@
     const Y = r + rs - 1;
     if (cols > cs) {
       const more = cols - cs;
+      const w = widthsOr(clone);
+      setWidths(clone, null);
       for (const e of inCol(g, X)) if (e.cell !== cell) setSpan(e.cell, 'colspan', e.cs + more);
+      w.splice(X, 1, ...Array.from({ length: more + 1 }, () => w[X] / (more + 1)));
+      setWidths(clone, w);
+      g = grid(clone);
       cs = cols;
     }
     if (rows > rs) {
@@ -282,9 +339,11 @@
 
   const empty = (table) => !table.querySelector('td, th');
 
-  // (split: into cols × rows, of the cell given; the caret's cell otherwise)
-  function tableOp(op, cols, rows, of) {
-    const cell = of && of.isConnected ? of : closestInEditor('td,th');
+  // (opts.cell: the cell it is for, else the caret's; split: opts.cols ×
+  // opts.rows; width: opts.pct, the cell's share of the table)
+  function tableOp(op, opts = {}) {
+    const { cols, rows, pct } = opts;
+    const cell = opts.cell && opts.cell.isConnected ? opts.cell : closestInEditor('td,th');
     if (!cell) return;
     const table = cell.closest('table');
     if (op === 'del-table') { selectNode(table); exec('delete'); return; }
@@ -308,9 +367,9 @@
       addRow(clone, r + rs, r + rs - 1, 'td');
       target = [r + rs, c];
     } else if (op === 'col-left') {
-      addCol(clone, c);
+      addCol(clone, c, c);
     } else if (op === 'col-right') {
-      addCol(clone, c + cs);
+      addCol(clone, c + cs, c + cs - 1);
       target = [r, c + cs];
     } else if (op === 'del-row') {
       // the rows the cell covers, as Word does
@@ -325,22 +384,115 @@
     } else if (op === 'split') {
       if (!(cols >= 1 && rows >= 1) || (cols === 1 && rows === 1 && rs === 1 && cs === 1)) return;
       target = split(clone, onClone(here), cols, rows);
+    } else if (op === 'width') {
+      if (!Number.isFinite(pct)) return;
+      setWidths(clone, cellWidth(widthsOr(clone), c, cs, pct));
+    } else if (op === 'even') {
+      setWidths(clone, null);
     } else if (op === 'header') {
       const first = grid(clone).rows[0];
       const toTag = first.cells[0] && first.cells[0].tagName === 'TH' ? 'td' : 'th';
       for (const x of Array.from(first.cells)) retag(x, toTag);
     }
     if (empty(clone)) { selectNode(table); exec('delete'); return; }
+    put(table, clone, target);
+  }
+
+  // the changed copy in the table's place, as one step of Undo, the caret
+  // in the cell at the grid place target
+  function put(table, clone, target) {
     const tok = uid();
     clone.setAttribute('data-np-t', tok);
     const next = replaceUndoable(table, clone.outerHTML, 'table[data-np-t="' + tok + '"]');
-    if (next) {
+    if (next && target) {
       const ng = grid(next);
       const row = ng.at[clamp(target[0], 0, ng.rows.length - 1)] || [];
       const e = row[clamp(target[1], 0, row.length - 1)] || row.find(Boolean);
       if (e) caretTo(e.cell, true);
     }
     updateCtxBar();
+  }
+
+  // Widths with the columns c … c+cs-1 together pct of the table (as they
+  // were among themselves), the others sharing the rest as they did
+  function cellWidth(w, c, cs, pct) {
+    const n = w.length;
+    const mine = w.slice(c, c + cs);
+    const rest = n - cs;
+    const p = clamp(pct, MIN_W * cs, rest ? 100 - MIN_W * rest : 100);
+    const sumMine = mine.reduce((a, b) => a + b, 0);
+    const sumRest = 100 - sumMine;
+    return w.map((x, i) => (i >= c && i < c + cs ? x / sumMine * p : sumRest > 0 ? x / sumRest * (100 - p) : (100 - p) / rest));
+  }
+
+  // the cell's share of its table's width (percent)
+  function cellShare(cell) {
+    const table = cell.closest('table');
+    const e = grid(table).of.get(cell);
+    return e ? widthsOr(table).slice(e.c, e.c + e.cs).reduce((a, b) => a + b, 0) : 0;
+  }
+
+  /* ----- dragging a column border ----- */
+
+  // The border between two columns under the pointer: { table, k } for the
+  // line between grid columns k and k+1 (never the table's own edges, as it
+  // fills the page's width), or null. Near: within a few pixels, more for a
+  // finger.
+  function borderAt(ev) {
+    const t = ev.target && ev.target.nodeType === 1 ? ev.target : null;
+    const cell = t && t.closest('td,th');
+    if (!cell || !editor.contains(cell)) return null;
+    const table = cell.closest('table');
+    const g = grid(table);
+    const e = g.of.get(cell);
+    if (!e) return null;
+    const rtl = getComputedStyle(table).direction === 'rtl';
+    const r = cell.getBoundingClientRect();
+    const near = ev.pointerType === 'mouse' || !ev.pointerType ? 4 : 12;
+    const end = rtl ? r.left : r.right;
+    const start = rtl ? r.right : r.left;
+    if (Math.abs(ev.clientX - end) <= near && e.c + e.cs < g.cols) return { table, k: e.c + e.cs - 1, rtl };
+    if (Math.abs(ev.clientX - start) <= near && e.c > 0) return { table, k: e.c - 1, rtl };
+    return null;
+  }
+
+  let drag = null;
+  function onPointerMove(ev) {
+    if (drag) {
+      const d = (ev.clientX - drag.x) / drag.width * 100 * (drag.rtl ? -1 : 1);
+      const w = drag.w0.slice();
+      const pair = w[drag.k] + w[drag.k + 1];
+      w[drag.k] = clamp(drag.w0[drag.k] + d, MIN_W, pair - MIN_W);
+      w[drag.k + 1] = pair - w[drag.k];
+      drag.w = w;
+      setWidths(drag.table, w);
+      ev.preventDefault();
+      return;
+    }
+    editor.classList.toggle('np-col-resize', !!borderAt(ev));
+  }
+  function onPointerDown(ev) {
+    if (ev.button !== 0 || drag) return;
+    const b = borderAt(ev);
+    if (!b) return;
+    ev.preventDefault();
+    const was = widths(b.table);
+    drag = { table: b.table, k: b.k, rtl: b.rtl, x: ev.clientX, width: b.table.getBoundingClientRect().width, w0: widthsOr(b.table), was, w: null, id: ev.pointerId };
+    try { editor.setPointerCapture(ev.pointerId); } catch (e) { /* the pointer is already gone */ }
+    editor.classList.add('np-col-resize');
+  }
+  // the drag ends: the table as it was, then the change as one step of Undo
+  function endDrag(keep) {
+    if (!drag) return;
+    const { table, w, was, id } = drag;
+    drag = null;
+    try { editor.releasePointerCapture(id); } catch (e) { /* not captured */ }
+    editor.classList.remove('np-col-resize');
+    setWidths(table, was);
+    if (!keep || !w) return;
+    const clone = table.cloneNode(true);
+    setWidths(clone, w);
+    put(table, clone, null);
   }
 
   /* ----- inserting, and moving between cells ----- */
@@ -377,7 +529,18 @@
 
   function init(a) {
     ({ editor, exec, caretTo, closestInEditor, selectNode, replaceUndoable, updateCtxBar, uid, clamp, $$ } = a);
+    editor.addEventListener('pointermove', onPointerMove);
+    editor.addEventListener('pointerdown', onPointerDown);
+    editor.addEventListener('pointerup', () => endDrag(true));
+    editor.addEventListener('pointercancel', () => endDrag(false));
+    editor.addEventListener('lostpointercapture', () => endDrag(true));
+    document.addEventListener('keydown', (e) => { if (drag && e.key === 'Escape') { e.preventDefault(); endDrag(false); } }, true);
+    // a finger on a border drags it instead of scrolling the page
+    editor.addEventListener('touchstart', (e) => {
+      const t = e.touches[0];
+      if (e.touches.length === 1 && borderAt({ target: e.target, clientX: t.clientX, pointerType: 'touch' })) e.preventDefault();
+    }, { passive: false });
   }
 
-  window.NpTables = { init, grid, insertTable, tableOp, moveCell, canMerge };
+  window.NpTables = { init, grid, insertTable, tableOp, moveCell, canMerge, widths, widthsOr, fitCols, cellShare };
 })();

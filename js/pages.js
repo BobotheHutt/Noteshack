@@ -170,6 +170,8 @@
     if (cut === 0 || (head && cut === 1)) return null;
     const rest = table.cloneNode(false);
     rest.removeAttribute('id');
+    // its column widths
+    for (const cg of table.querySelectorAll(':scope > colgroup')) rest.append(cg.cloneNode(true));
     const body = (table.tBodies[0] || table).cloneNode(false);
     rest.append(body);
     if (head) body.append(head.cloneNode(true));

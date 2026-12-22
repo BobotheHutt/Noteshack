@@ -773,5 +773,11 @@ NpI18n.add({
   "Split": "Fractionner",
   "Columns": "Colonnes",
   "Rows": "Lignes",
-  "Select across the cells to merge": "Sélectionnez les cellules à fusionner"
+  "Select across the cells to merge": "Sélectionnez les cellules à fusionner",
+  "Column width…": "Largeur de colonne…",
+  "Even columns": "Colonnes égales",
+  "Or drag the line between two columns": "Ou faites glisser la ligne entre deux colonnes",
+  "Width (cm)": "Largeur (cm)",
+  "Width (in)": "Largeur (po)",
+  "Column width": "Largeur de colonne"
 });

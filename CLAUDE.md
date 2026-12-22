@@ -185,7 +185,19 @@ each one's text a paragraph in the top-left; rows and columns no cell
 starts in any more go (`tidy`). **Split cell…** asks columns and rows as
 Word does: within the cell's own when they are enough, else new ones after
 it with the cells beside it growing across them; the cell is passed in,
-not taken from the selection (WebKit moves it as the dialog closes). A new file goes into
+not taken from the selection (WebKit moves it as the dialog closes).
+**Column widths** (v90): a `colgroup` first in the table, one `col` per
+grid column, each a percentage (so a table keeps its shape when the page
+turns or the margins change); none means even columns. `setWidths` in
+`tables.js` is the one way they are written (as many as the grid's
+columns, each at least 3%, adding up to 100; even ones left out), and
+`js/sanitize.js` checks every stored table through it (`fitCols`); a page
+from the web loses its widths. Every table tool keeps them in step (a new
+column copies its neighbour's, a deleted one is shared out, a merge or
+split keeps the look). Dragging the line between columns changes the two
+beside it (the table always fills the width), shown live and put in as
+one Undo step on release; Column width… sets the caret cell's columns in
+inches or cm (A4). Word reads and writes them as `tblGrid` and `tcW`. A new file goes into
 `index.html`, `sw.js`'s list and its release number like the rest.
 
 ## Translation (`js/translate.js`, `worker/index.js`)
