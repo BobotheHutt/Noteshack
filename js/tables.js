@@ -1,5 +1,6 @@
 /* Noteshack — tables in a document: inserting one, rows and columns added
-   and removed (each one step of Undo), Tab from cell to cell. Cells may
+   and removed, cells merged and split (each one step of Undo), Tab from
+   cell to cell. Cells may
    span rows and columns (from Word, or pasted): every change is worked out
    on the table's grid, never from a cell's place in its row.
    NpTables.grid(table) is also how the Word and Markdown exports read a
@@ -143,10 +144,147 @@
     }
   }
 
+  // Rows and columns no cell starts in any more (a merge took them over)
+  // go, the cells across them a row or column shorter: the grid stays as
+  // small as what it shows, as Word keeps it.
+  function tidy(table) {
+    for (let g = grid(table), r = g.rows.length - 1; r >= 0; r--) {
+      if (g.rows[r].cells.length || !g.at[r].length) continue;
+      for (const e of inRow(g, r)) setSpan(e.cell, 'rowspan', e.rs - 1);
+      g.rows[r].remove();
+      g = grid(table);
+    }
+    for (let g = grid(table), c = g.cols - 1; c >= 0; c--) {
+      const covering = inCol(g, c);
+      if (!covering.length || covering.some((e) => e.c === c)) continue;
+      for (const e of covering) setSpan(e.cell, 'colspan', e.cs - 1);
+      g = grid(table);
+    }
+  }
+
+  // The cells of this table the selection reaches, as grid places: the
+  // cells its ends are in, as corners (as Word selects; a range from a to d
+  // runs through b and c in the page's order, not in the grid's), one pair
+  // for each range (Firefox selects cells as ranges of their own). An end
+  // outside the table stands at its first or last cell.
+  function touched(table) {
+    const g = grid(table);
+    const s = getSelection();
+    const cells = Array.from(g.of.keys());
+    if (!cells.length) return [];
+    // (an end between a row's cells: the cell after a start, before an end)
+    const cellAt = (node, off, end) => {
+      const k = node.nodeType === 1 ? node.childNodes[end ? off - 1 : off] : null;
+      const n = k && k.nodeType === 1 && /^T[DH]$/.test(k.tagName) ? k : node;
+      for (let x = n.nodeType === 1 ? n : n.parentElement; x && x !== table; x = x.parentElement) if (g.of.has(x)) return x;
+      if (!table.contains(n)) return table.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING ? cells[0] : cells[cells.length - 1];
+      return null;
+    };
+    const out = new Set();
+    for (let i = 0; i < s.rangeCount; i++) {
+      const r = s.getRangeAt(i);
+      if (!r.intersectsNode(table)) continue;
+      for (const c of [cellAt(r.startContainer, r.startOffset, false), cellAt(r.endContainer, r.endOffset, true)]) if (c) out.add(g.of.get(c));
+    }
+    return [...out];
+  }
+
+  // The places as a rectangle on the grid, grown until no cell sticks out
+  function rectOf(g, places) {
+    let r0 = Math.min(...places.map((e) => e.r)), c0 = Math.min(...places.map((e) => e.c));
+    let r1 = Math.max(...places.map((e) => e.r + e.rs - 1)), c1 = Math.max(...places.map((e) => e.c + e.cs - 1));
+    for (let grew = true; grew;) {
+      grew = false;
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+        const e = g.at[r] && g.at[r][c];
+        if (!e) continue;
+        if (e.r < r0) { r0 = e.r; grew = true; }
+        if (e.c < c0) { c0 = e.c; grew = true; }
+        if (e.r + e.rs - 1 > r1) { r1 = e.r + e.rs - 1; grew = true; }
+        if (e.c + e.cs - 1 > c1) { c1 = e.c + e.cs - 1; grew = true; }
+      }
+    }
+    return { r0, c0, r1, c1 };
+  }
+
+  const holds = (cell) => /\S/.test(cell.textContent) || !!cell.querySelector('img,table,hr');
+  const BLOCKS = 'p,div,h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,hr';
+
+  // whether the selection touches two cells or more of the caret's table
+  function canMerge() {
+    const cell = closestInEditor('td,th');
+    return !!cell && touched(cell.closest('table')).length > 1;
+  }
+
+  // Merge the cells the selection touches, rounded out to a rectangle: what
+  // each holds goes into the top left one, in reading order, a paragraph
+  // each; a header cell when all were.
+  function merge(clone, places) {
+    const g = grid(clone);
+    const { r0, c0, r1, c1 } = rectOf(g, places);
+    const inside = [...new Set(g.at.slice(r0, r1 + 1).flatMap((row) => row.slice(c0, c1 + 1)).filter(Boolean))]
+      .sort((a, b) => a.r - b.r || a.c - b.c);
+    if (inside.length < 2) return null;
+    const full = inside.filter((e) => holds(e.cell));
+    let html = '<br>';
+    if (full.length === 1) html = full[0].cell.innerHTML;
+    else if (full.length) html = full.map((e) => (e.cell.querySelector(BLOCKS) ? e.cell.innerHTML : '<p>' + e.cell.innerHTML + '</p>')).join('');
+    let keep = inside[0].cell;
+    keep = retag(keep, inside.every((e) => e.cell.tagName === 'TH') ? 'th' : 'td');
+    keep.innerHTML = html;
+    setSpan(keep, 'rowspan', r1 - r0 + 1);
+    setSpan(keep, 'colspan', c1 - c0 + 1);
+    for (const e of inside.slice(1)) e.cell.remove();
+    tidy(clone);
+    return [r0, c0];
+  }
+
+  // Split a cell into cols × rows cells, as Word does: within the columns
+  // and rows it covers when they are enough, else with new ones after it,
+  // the cells beside it growing across them so the rest of the table looks
+  // the same. What it holds stays in the first.
+  function split(clone, place, cols, rows) {
+    let g = grid(clone);
+    const { r, c } = place;
+    let { rs, cs } = place;
+    const cell = g.at[r][c].cell;
+    const X = c + cs - 1;
+    const Y = r + rs - 1;
+    if (cols > cs) {
+      const more = cols - cs;
+      for (const e of inCol(g, X)) if (e.cell !== cell) setSpan(e.cell, 'colspan', e.cs + more);
+      cs = cols;
+    }
+    if (rows > rs) {
+      const more = rows - rs;
+      for (const e of inRow(g, Y)) if (e.cell !== cell) setSpan(e.cell, 'rowspan', e.rs + more);
+      const after = g.rows[Y];
+      for (let k = 0; k < more; k++) after.parentNode.insertBefore(document.createElement('tr'), after.nextSibling);
+      rs = rows;
+    }
+    // as even as can be: 3 columns into 2 are 2 and 1
+    const parts = (n, k) => Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
+    const ws = parts(cs, cols);
+    const hs = parts(rs, rows);
+    setSpan(cell, 'colspan', ws[0]);
+    setSpan(cell, 'rowspan', hs[0]);
+    const tag = cell.tagName === 'TH' ? 'th' : 'td';
+    for (let i = 0, R = r; i < rows; R += hs[i], i++) {
+      for (let j = 0, C = c; j < cols; C += ws[j], j++) {
+        if (!i && !j) continue;
+        const n = newCell(tag, ws[j]);
+        setSpan(n, 'rowspan', hs[i]);
+        placeCell(grid(clone), R, n, C);
+      }
+    }
+    return [r, c];
+  }
+
   const empty = (table) => !table.querySelector('td, th');
 
-  function tableOp(op) {
-    const cell = closestInEditor('td,th');
+  // (split: into cols × rows, of the cell given; the caret's cell otherwise)
+  function tableOp(op, cols, rows, of) {
+    const cell = of && of.isConnected ? of : closestInEditor('td,th');
     if (!cell) return;
     const table = cell.closest('table');
     if (op === 'del-table') { selectNode(table); exec('delete'); return; }
@@ -155,8 +293,11 @@
     if (!here) return;
     const { r, c, rs, cs } = here;
     // the change is made on a copy, put in place as one step of Undo
+    const places = op === 'merge' ? touched(table) : null;
     const clone = table.cloneNode(true);
     let target = [r, c];
+    // the same places on the copy
+    const onClone = (e) => grid(clone).at[e.r][e.c];
     if (op === 'row-above') {
       const rows = grid(clone).rows;
       const header = r === 0 && Array.from(rows[0].cells).every((x) => x.tagName === 'TH');
@@ -178,6 +319,12 @@
     } else if (op === 'del-col') {
       for (let k = c + cs - 1; k >= c; k--) removeCol(clone, k);
       target = [r, Math.max(0, c - 1)];
+    } else if (op === 'merge') {
+      target = merge(clone, places.map(onClone));
+      if (!target) return;
+    } else if (op === 'split') {
+      if (!(cols >= 1 && rows >= 1) || (cols === 1 && rows === 1 && rs === 1 && cs === 1)) return;
+      target = split(clone, onClone(here), cols, rows);
     } else if (op === 'header') {
       const first = grid(clone).rows[0];
       const toTag = first.cells[0] && first.cells[0].tagName === 'TH' ? 'td' : 'th';
@@ -232,5 +379,5 @@
     ({ editor, exec, caretTo, closestInEditor, selectNode, replaceUndoable, updateCtxBar, uid, clamp, $$ } = a);
   }
 
-  window.NpTables = { init, grid, insertTable, tableOp, moveCell };
+  window.NpTables = { init, grid, insertTable, tableOp, moveCell, canMerge };
 })();

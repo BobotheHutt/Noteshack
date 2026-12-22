@@ -766,5 +766,12 @@ NpI18n.add({
   "Document’s": "El del documento",
   "Before (pt)": "Antes (pt)",
   "After (pt)": "Después (pt)",
-  "Paragraph spacing": "Espaciado de párrafo"
+  "Paragraph spacing": "Espaciado de párrafo",
+  "Merge cells": "Combinar celdas",
+  "Split cell…": "Dividir celda…",
+  "Split cell": "Dividir celda",
+  "Split": "Dividir",
+  "Columns": "Columnas",
+  "Rows": "Filas",
+  "Select across the cells to merge": "Selecciona las celdas que quieres combinar"
 });

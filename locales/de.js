@@ -766,5 +766,12 @@ NpI18n.add({
   "Document’s": "Wie im Dokument",
   "Before (pt)": "Vor (pt)",
   "After (pt)": "Nach (pt)",
-  "Paragraph spacing": "Absatzabstand"
+  "Paragraph spacing": "Absatzabstand",
+  "Merge cells": "Zellen verbinden",
+  "Split cell…": "Zelle teilen…",
+  "Split cell": "Zelle teilen",
+  "Split": "Teilen",
+  "Columns": "Spalten",
+  "Rows": "Zeilen",
+  "Select across the cells to merge": "Markieren Sie die Zellen, die verbunden werden sollen"
 });

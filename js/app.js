@@ -28,7 +28,7 @@
   NpI18n.dom(document.body);
 
   // Shown in Tools → About, so it is easy to tell which version is running.
-  const APP_VERSION = '2026.12.21-88';
+  const APP_VERSION = '2026.12.22-89';
 
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -1910,6 +1910,9 @@
           el('span', { class: 'tb-sep' }),
           ctxButton('delRow', _('Delete row'), () => tableOp('del-row')),
           ctxButton('delCol', _('Delete column'), () => tableOp('del-col')),
+          el('button', { class: 'ctx-btn text', type: 'button', disabled: !NpTables.canMerge(), title: _('Select across the cells to merge'), onclick: () => tableOp('merge') }, _('Merge cells')),
+          el('button', { class: 'ctx-btn text', type: 'button', onclick: () => splitDialog(cell) }, _('Split cell…')),
+          el('span', { class: 'tb-sep' }),
           ctxButton('header', _('Header row on or off'), () => tableOp('header'), { class: 'ctx-btn' + (cell.closest('table').rows[0] && cell.closest('table').rows[0].cells[0] && cell.closest('table').rows[0].cells[0].tagName === 'TH' ? ' on' : '') }),
           el('span', { class: 'tb-sep' }),
           ctxButton('trash', _('Delete table'), () => tableOp('del-table'))
@@ -2255,6 +2258,26 @@
   });
   // a new edit of the browser's own: nothing left to put back
   editor.addEventListener('input', (e) => { if (!/^history/.test(e.inputType || '')) ownSteps.redo.length = 0; });
+
+  /* ----- splitting a table cell ----- */
+
+  // Into how many columns and rows, as Word asks: a merged cell offers the
+  // cells it covers, a plain one two columns.
+  async function splitDialog(cell) {
+    const e = NpTables.grid(cell.closest('table')).of.get(cell);
+    if (!e) return;
+    const merged = e.rs > 1 || e.cs > 1;
+    const num = (id, v) => el('input', { class: 'input', id, type: 'number', min: 1, max: 20, step: 1, value: String(v) });
+    const cols = num('split-cols', merged ? e.cs : 2);
+    const rows = num('split-rows', merged ? e.rs : 1);
+    const body = el('div', { class: 'row2' },
+      el('label', { class: 'field' }, el('span', {}, _('Columns')), cols),
+      el('label', { class: 'field' }, el('span', {}, _('Rows')), rows));
+    const v = await dialog({ title: _('Split cell'), body, actions: [{ label: _('Cancel'), value: '' }, { label: _('Split'), value: 'ok', primary: true }] });
+    if (v !== 'ok' || !cell.isConnected) return;
+    const n = (input) => clamp(Math.round(+input.value) || 1, 1, 20);
+    tableOp('split', n(cols), n(rows), cell);
+  }
 
   /* ----- line and paragraph spacing ----- */
 

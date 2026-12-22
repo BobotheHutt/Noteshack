@@ -766,5 +766,12 @@ NpI18n.add({
   "Document’s": "Celui du document",
   "Before (pt)": "Avant (pt)",
   "After (pt)": "Après (pt)",
-  "Paragraph spacing": "Espacement des paragraphes"
+  "Paragraph spacing": "Espacement des paragraphes",
+  "Merge cells": "Fusionner les cellules",
+  "Split cell…": "Fractionner la cellule…",
+  "Split cell": "Fractionner la cellule",
+  "Split": "Fractionner",
+  "Columns": "Colonnes",
+  "Rows": "Lignes",
+  "Select across the cells to merge": "Sélectionnez les cellules à fusionner"
 });

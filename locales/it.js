@@ -766,5 +766,12 @@ NpI18n.add({
   "Document’s": "Quella del documento",
   "Before (pt)": "Prima (pt)",
   "After (pt)": "Dopo (pt)",
-  "Paragraph spacing": "Spaziatura paragrafo"
+  "Paragraph spacing": "Spaziatura paragrafo",
+  "Merge cells": "Unisci celle",
+  "Split cell…": "Dividi cella…",
+  "Split cell": "Dividi cella",
+  "Split": "Dividi",
+  "Columns": "Colonne",
+  "Rows": "Righe",
+  "Select across the cells to merge": "Seleziona le celle da unire"
 });

@@ -132,3 +132,133 @@ test('an edited table with merged cells saves to Word and Markdown in line', asy
   expect(out.word).toBe(want);
   expect(out.md.trim()).toBe('| A | B | C |\n| --- | --- | --- |\n|  |  |  |\n|  | D | E |\n| F | G |  |\n| H | I | J |');
 });
+
+/* ----- merging and splitting cells ----- */
+
+const NINE = '<table><tbody><tr><td>a</td><td>b</td><td>c</td></tr><tr><td>d</td><td>e</td><td>f</td></tr><tr><td>g</td><td>h</td><td>i</td></tr></tbody></table>';
+const NAME = { [NINE]: 'a b c / d e f / g h i', [BASE]: 'A B C / ^ D E / F G < / H I J', [BOTH]: 'X < Y / ^ < Z / P Q R' };
+// select from the start of one cell's text to the end of another's
+const selectCells = (p, from, to) => p.evaluate(([from, to]) => {
+  const cells = Array.from(document.querySelectorAll('#editor td, #editor th'));
+  const find = (t) => cells.find((c) => c.textContent.trim() === t);
+  const r = document.createRange();
+  r.setStart(find(from).firstChild, 0);
+  const z = find(to).firstChild;
+  r.setEnd(z, z.length);
+  const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+}, [from, to]);
+
+const MERGES = [
+  [NINE, 'a', 'b', 'ab < c / d e f / g h i', [0, 0]],
+  [NINE, 'a', 'd', 'ad b c / ^ e f / g h i', [0, 0]],
+  [NINE, 'a', 'e', 'abde < c / ^ < f / g h i', [0, 0]],
+  [NINE, 'e', 'i', 'a b c / d efhi < / g ^ <', [1, 1]],
+  // whole rows: the row left with no cells of its own goes
+  [NINE, 'a', 'f', 'abcdef < < / g h i', [0, 0]],
+  // rounded out to a rectangle around the cells that span
+  [BASE, 'D', 'G', 'A B C / ^ DEG < / F ^ < / H I J', [1, 1]],
+  [BASE, 'A', 'B', 'ABD < C / ^ < E / F G < / H I J', [0, 0]],
+  [BOTH, 'Q', 'R', 'X < Y / ^ < Z / P QR <', [2, 1]],
+  // a cell spanning in from outside takes the whole table
+  [BOTH, 'Z', 'Q', 'XYZPQR', [0, 0]]
+];
+for (const [html, from, to, want, where] of MERGES) {
+  test(`Merge cells ${from} to ${to} of ${NAME[html]}`, async ({ app: p }) => {
+    await start(p, html);
+    const before = await shape(p);
+    await cellOf(p, from).click();
+    await expect(p.locator('#ctxbar button', { hasText: 'Merge cells' })).toBeDisabled();
+    await selectCells(p, from, to);
+    await expect(p.locator('#ctxbar button', { hasText: 'Merge cells' })).toBeEnabled();
+    await p.locator('#ctxbar button', { hasText: 'Merge cells' }).click();
+    expect(await shape(p)).toBe(want);
+    expect(await caret(p)).toEqual(where);
+    await p.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => shape(p)).toBe(before);
+  });
+}
+
+test('merged cells keep each one’s text as a paragraph, and stay a header when all were', async ({ app: p }) => {
+  await start(p, '<table><tbody><tr><th>Name</th><th><b>Date</b></th></tr><tr><td>x</td><td><br></td></tr></tbody></table>');
+  await selectCells(p, 'Name', 'Date');
+  await p.locator('#ctxbar button', { hasText: 'Merge cells' }).click();
+  expect(await p.evaluate(() => document.querySelector('#editor table tr').innerHTML)).toBe('<th colspan="2"><p>Name</p><p><b>Date</b></p></th>');
+  // one cell with text, one empty: the text as it was
+  await p.evaluate(() => {
+    const [x, empty] = document.querySelectorAll('#editor td');
+    const r = document.createRange(); r.setStart(x.firstChild, 0); r.setEnd(empty, empty.childNodes.length);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await p.locator('#ctxbar button', { hasText: 'Merge cells' }).click();
+  // (each row now one cell across: the table is one column wide)
+  expect(await p.evaluate(() => document.querySelector('#editor table').innerHTML)).toBe('<tbody><tr><th><p>Name</p><p><b>Date</b></p></th></tr><tr><td>x</td></tr></tbody>');
+});
+
+test('Firefox’s selection of separate cells merges the same', async ({ app: p, browserName }) => {
+  test.skip(browserName !== 'firefox', 'only Firefox selects cells as ranges of their own');
+  await start(p, NINE);
+  await cellOf(p, 'b').click();
+  await p.evaluate(() => {
+    const s = getSelection(); s.removeAllRanges();
+    for (const t of ['b', 'e']) {
+      const cell = Array.from(document.querySelectorAll('#editor td')).find((c) => c.textContent === t);
+      const r = document.createRange(); r.selectNode(cell); s.addRange(r);
+    }
+  });
+  await p.locator('#ctxbar button', { hasText: 'Merge cells' }).click();
+  expect(await shape(p)).toBe('a be c / d ^ f / g h i');
+});
+
+const SPLITS = [
+  [NINE, 'e', null, null, 'a b < c / d e _ f / g h < i', [1, 1]],
+  [NINE, 'e', 1, 2, 'a b c / d e f / ^ _ ^ / g h i', [1, 1]],
+  [NINE, 'e', 3, 2, 'a b < < c / d e _ _ f / ^ _ _ _ ^ / g h < < i', [1, 1]],
+  [BOTH, 'X', null, null, 'X _ Y / _ _ Z / P Q R', [0, 0]],
+  [BOTH, 'X', 1, 1, 'X < Y / ^ < Z / P Q R', null],
+  [BOTH, 'X', 2, 1, 'X _ Y / ^ ^ Z / P Q R', [0, 0]],
+  [BASE, 'A', 1, 2, 'A B C / _ D E / F G < / H I J', [0, 0]],
+  [BASE, 'G', 3, 1, 'A B C < / ^ D E < / F G _ _ / H I J <', [2, 1]]
+];
+for (const [html, at, cols, rows, want, where] of SPLITS) {
+  test(`Split cell ${at} of ${NAME[html]} into ${cols || 'default'} × ${rows || 'default'}`, async ({ app: p }) => {
+    await start(p, html);
+    const before = await shape(p);
+    await cellOf(p, at).click();
+    await p.locator('#ctxbar button', { hasText: 'Split cell' }).click();
+    const dlg = p.locator('dialog[open]');
+    if (cols) await dlg.locator('#split-cols').fill(String(cols));
+    if (rows) await dlg.locator('#split-rows').fill(String(rows));
+    await dlg.locator('button', { hasText: /^Split$/ }).click();
+    await expect(dlg).toHaveCount(0);
+    expect(await shape(p)).toBe(want);
+    if (!where) return;
+    expect(await caret(p)).toEqual(where);
+    await expect(p.locator('#editor')).toContainText(at);
+    await p.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => shape(p)).toBe(before);
+  });
+}
+
+test('merged and split cells save to Word and open again the same', async ({ app: p }) => {
+  await start(p, NINE);
+  await selectCells(p, 'a', 'e');
+  await p.locator('#ctxbar button', { hasText: 'Merge cells' }).click();
+  await cellOf(p, 'i').click();
+  await p.locator('#ctxbar button', { hasText: 'Split cell' }).click();
+  await p.locator('dialog[open] button', { hasText: /^Split$/ }).click();
+  const want = 'abde < c < / ^ < f < / g h i _';
+  expect(await shape(p)).toBe(want);
+  const word = await p.evaluate(async () => {
+    const root = document.createElement('div');
+    root.append(document.querySelector('#editor table').cloneNode(true));
+    const blob = await NpDocx.export(root, { title: 'T', fontCss: 'Arial', size: 11, lineHeight: 1.15, page: 'letter', margins: 'normal', lang: 'en' });
+    const back = document.createElement('div');
+    back.innerHTML = (await NpDocx.import(await blob.arrayBuffer())).html;
+    const g = NpTables.grid(back.querySelector('table'));
+    return g.at.map((row, r) => Array.from({ length: g.cols }, (_, c) => {
+      const e = row[c];
+      return !e ? '.' : e.c < c ? '<' : e.r < r ? '^' : (e.cell.textContent.trim() || '_');
+    }).join(' ')).join(' / ');
+  });
+  expect(word).toBe(want);
+});

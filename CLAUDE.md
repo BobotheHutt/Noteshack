@@ -178,8 +178,14 @@ step, and Undo or Redo (keys, the browser's `historyUndo`, the menu and
 toolbar) take it while the document is exactly as the step left it, the
 browser's own steps first otherwise (`tests/spacing.spec.mjs`).
 Deleting
-a row or column takes all the cell covers, as Word does; merging and
-splitting cells is not there yet. A new file goes into
+a row or column takes all the cell covers, as Word does. **Merge cells**
+(v89) takes the cells the selection's ends are in as corners (as Word
+does; Firefox's separate cell ranges combine), rounded out to a rectangle,
+each one's text a paragraph in the top-left; rows and columns no cell
+starts in any more go (`tidy`). **Split cell…** asks columns and rows as
+Word does: within the cell's own when they are enough, else new ones after
+it with the cells beside it growing across them; the cell is passed in,
+not taken from the selection (WebKit moves it as the dialog closes). A new file goes into
 `index.html`, `sw.js`'s list and its release number like the rest.
 
 ## Translation (`js/translate.js`, `worker/index.js`)

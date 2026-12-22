@@ -766,5 +766,12 @@ NpI18n.add({
   "Document’s": "O do documento",
   "Before (pt)": "Antes (pt)",
   "After (pt)": "Depois (pt)",
-  "Paragraph spacing": "Espaçamento do parágrafo"
+  "Paragraph spacing": "Espaçamento do parágrafo",
+  "Merge cells": "Mesclar células",
+  "Split cell…": "Dividir célula…",
+  "Split cell": "Dividir célula",
+  "Split": "Dividir",
+  "Columns": "Colunas",
+  "Rows": "Linhas",
+  "Select across the cells to merge": "Selecione as células que deseja mesclar"
 });
